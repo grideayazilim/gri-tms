@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 // xlsx (CVE-2023-30533) kaldırıldı; read-excel-file ile değiştirildi
 import readXlsxFile from 'read-excel-file';
 import { FiUploadCloud, FiCheckCircle, FiInfo, FiLoader } from 'react-icons/fi';
@@ -40,6 +40,10 @@ function getFieldKey(header: string): string | null {
 }
 
 const ACCEPTED_EXTENSIONS = ['.xlsx', '.xls'];
+
+function hasFiles(dataTransfer: DataTransfer | null): boolean {
+  return Array.from(dataTransfer?.types ?? []).includes('Files');
+}
 
 function isExcelFile(file: File): boolean {
   const name = file.name.toLowerCase();
@@ -88,6 +92,8 @@ const ReportModal = ({ report, onRestart, onClose }: {
   const displaySuccesses = successes.slice(0, MAX_DISPLAY);
   const truncatedSuccessesCount = successes.length - MAX_DISPLAY;
 
+  const skippedCount = report.skipped?.length ?? 0;
+
   const failures = report.failures || [];
   const displayFailures = failures.slice(0, MAX_DISPLAY);
   const truncatedFailuresCount = failures.length - MAX_DISPLAY;
@@ -106,6 +112,12 @@ const ReportModal = ({ report, onRestart, onClose }: {
           <span className="stat-value">{report.successCount}</span>
           <span className="stat-label">Başarıyla Eklendi</span>
         </div>
+        {skippedCount > 0 && (
+          <div className="stat-card skipped">
+            <span className="stat-value">{skippedCount}</span>
+            <span className="stat-label">Zaten Kayıtlı</span>
+          </div>
+        )}
         <div className="stat-card failure">
           <span className="stat-value">{report.failures.length}</span>
           <span className="stat-label">Hatalı Satır</span>
@@ -212,8 +224,24 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
     e.target.value = '';
   };
 
+  /* Kutu dışına bırakılan dosyayı tarayıcı açar ya da indirir; görünüm açıkken pencere
+     genelinde engellenir. Kutunun kendi olayları React'ta daha önce işlenir. */
+  useEffect(() => {
+    const preventFileOpen = (e: DragEvent) => {
+      if (hasFiles(e.dataTransfer)) e.preventDefault();
+    };
+    window.addEventListener('dragover', preventFileOpen);
+    window.addEventListener('drop', preventFileOpen);
+    return () => {
+      window.removeEventListener('dragover', preventFileOpen);
+      window.removeEventListener('drop', preventFileOpen);
+    };
+  }, []);
+
+  // Yalnızca "kopyala"ya izin veren kaynaklarda (indirilenler, Outlook eki) bırakma engellenmesin diye
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
     if (!isDragging) setIsDragging(true);
   };
 
@@ -227,7 +255,10 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
     e.preventDefault();
     setIsDragging(false);
     const file = e.dataTransfer.files[0];
-    if (!file) return;
+    if (!file) {
+      toast({ type: 'error', message: 'Bırakılan öğe bir dosya değil. Excel dosyasını klasörden sürükleyip bırakın.' });
+      return;
+    }
     if (!isExcelFile(file)) {
       toast({ type: 'error', message: 'Yalnızca Excel dosyası (.xlsx, .xls) yüklenebilir.' });
       return;
@@ -266,9 +297,12 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
       }
 
       const employeesData: BulkEmployeeInput[] = [];
+      // Boş satırlar atlandığı için her kaydın Excel'deki satır numarası ayrıca tutulur
+      const excelRowNumbers: number[] = [];
       for (let i = 1; i < rows.length; i++) {
         const row = rows[i];
         if (!row || !Array.isArray(row) || !row.some((cell) => cell !== null && cell !== '')) continue;
+        excelRowNumbers.push(i + 1);
         // Çalışan adı, yerleşke ve birim adları büyük harfle kaydedilir (resmi belge gereği)
         employeesData.push({
           tcNo: String(row[mapping.tcNo] ?? '').trim(),
@@ -289,17 +323,24 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
       let finalSuccessCount = 0;
       let finalSuccesses: NonNullable<BulkImportResult['successes']> = [];
       let finalFailures: BulkImportResult['failures'] = [];
+      let finalSkipped: NonNullable<BulkImportResult['skipped']> = [];
       let finalCreatedLocations: NonNullable<BulkImportResult['createdLocations']> = [];
       let finalCreatedUnits: NonNullable<BulkImportResult['createdUnits']> = [];
 
       for (let i = 0; i < employeesData.length; i += CHUNK_SIZE) {
         const chunk = employeesData.slice(i, i + CHUNK_SIZE);
+        // Sunucu satırı parça içindeki sıradan (index + 2) hesaplar; Excel'deki gerçek satıra çevrilir
+        const toExcelRows = <T extends { row: number }>(items: T[]): T[] =>
+          items.map((item) => ({ ...item, row: excelRowNumbers[i + item.row - 2] ?? item.row }));
         const res = await importService.bulkImportEmployees({ employees: chunk });
         if (res.success && res.data) {
           finalSuccessCount += res.data.successCount;
-          finalFailures = [...finalFailures, ...res.data.failures];
+          finalFailures = [...finalFailures, ...toExcelRows(res.data.failures)];
           if (res.data.successes) {
-            finalSuccesses = [...finalSuccesses, ...res.data.successes];
+            finalSuccesses = [...finalSuccesses, ...toExcelRows(res.data.successes)];
+          }
+          if (res.data.skipped) {
+            finalSkipped = [...finalSkipped, ...toExcelRows(res.data.skipped)];
           }
           if (res.data.createdLocations) {
             finalCreatedLocations = [...finalCreatedLocations, ...res.data.createdLocations];
@@ -318,6 +359,7 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
         successCount: finalSuccessCount,
         successes: finalSuccesses,
         failures: finalFailures,
+        skipped: finalSkipped,
         createdLocations: finalCreatedLocations,
         createdUnits: finalCreatedUnits,
       });
@@ -354,6 +396,7 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
   return (
     <div
       className={`upload-box ${isDragging ? 'upload-box--dragging' : ''}`}
+      onDragEnter={handleDragOver}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

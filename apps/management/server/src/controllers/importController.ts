@@ -26,6 +26,14 @@ class RowValidationError extends Error {
   }
 }
 
+// Kontrol ile ekleme arasında başka bir işlem aynı TC'yi kaydederse satır yine atlanır
+class AlreadyRegisteredError extends Error {
+  constructor() {
+    super('Bu TC No zaten sistemde kayıtlı');
+    this.name = 'AlreadyRegisteredError';
+  }
+}
+
 function safeImportMessage(err: unknown): string {
   if (err instanceof RowValidationError) return err.message;
   const raw = err instanceof Error ? err.message : String(err);
@@ -38,6 +46,14 @@ function safeImportMessage(err: unknown): string {
 function rowName(row: unknown): string {
   const value = (row as { fullName?: unknown } | null)?.fullName;
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : 'Bilinmiyor';
+}
+
+// Doğrulanmamış satırdan, kayıt kontrolünde kullanılabilecek biçimdeki TC No'yu çıkarır
+function rowTcNo(row: unknown): string | null {
+  const value = (row as { tcNo?: unknown } | null)?.tcNo;
+  if (typeof value !== 'string') return null;
+  const tcNo = value.trim();
+  return /^\d{11}$/.test(tcNo) ? tcNo : null;
 }
 
 // ============================================================
@@ -140,6 +156,7 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
     successCount: 0,
     successes: [],
     failures: [],
+    skipped: [],
     createdLocations: [],
     createdUnits: [],
   };
@@ -151,6 +168,10 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
       await importRepo.getAllLocations(tx),
       await importRepo.getAllUnits(tx),
     );
+    const registeredTcNos = await importRepo.findExistingTcNos(
+      tx,
+      employees.flatMap((emp) => rowTcNo(emp) ?? []),
+    );
 
     for (const [index, emp] of employees.entries()) {
       const rowNumber = index + 2;
@@ -161,6 +182,14 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
       const savepoint = `sp_import_${index}`;
       // Hata raporunda satır adı görünebilsin diye ham değer (doğrulanmamış)
       const rawName = rowName(emp);
+
+      /* Kayıtlı kişi hata değildir; satırın diğer alanları doğrulanmaz ve yerleşke/birim
+         oluşturulmaz. Aynı dosyada tekrar eden TC de ilk satır eklendikten sonra buraya düşer. */
+      const registeredTcNo = rowTcNo(emp);
+      if (registeredTcNo && registeredTcNos.has(registeredTcNo)) {
+        results.skipped.push({ row: rowNumber, name: rawName });
+        continue;
+      }
 
       try {
         await tx.execute(sql.raw(`SAVEPOINT ${savepoint}`));
@@ -212,11 +241,10 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
           isActive: true,
         });
 
-        if (!insertRes) {
-          throw new RowValidationError('Bu TC No zaten sistemde kayıtlı');
-        }
+        if (!insertRes) throw new AlreadyRegisteredError();
 
         await tx.execute(sql.raw(`RELEASE SAVEPOINT ${savepoint}`));
+        registeredTcNos.add(tcNo);
 
         const { location, unit } = placement;
         if (location.isNew) {
@@ -238,6 +266,11 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
         await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${savepoint}`));
         await tx.execute(sql.raw(`RELEASE SAVEPOINT ${savepoint}`));
 
+        if (err instanceof AlreadyRegisteredError) {
+          results.skipped.push({ row: rowNumber, name: rawName });
+          continue;
+        }
+
         results.failures.push({
           row: rowNumber,
           name: rawName,
@@ -246,13 +279,17 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
       }
     }
 
-    if (results.successCount > 0 || results.failures.length > 0) {
+    if (results.successCount > 0 || results.failures.length > 0 || results.skipped.length > 0) {
       const totalAttempted = employees.length;
       const failureCount = results.failures.length;
+      const skippedCount = results.skipped.length;
 
       const changes: string[] = [];
       for (const s of results.successes) {
         changes.push(`Satır ${s.row} (${s.name}): Başarılı`);
+      }
+      for (const s of results.skipped) {
+        changes.push(`Satır ${s.row} (${s.name}): Zaten kayıtlı, atlandı`);
       }
       for (const f of results.failures) {
         changes.push(`Satır ${f.row} (${f.name}): Hata - ${f.error}`);
@@ -263,14 +300,16 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
         actor,
         entityType: AUDIT_ENTITY_TYPE.EMPLOYEE,
         entityId: null,
-        summary: `Toplu çalışan içe aktarımı: ${results.successCount} başarılı, ${failureCount} hatalı (toplam ${totalAttempted}).`,
+        summary: `Toplu çalışan içe aktarımı: ${results.successCount} başarılı, ${skippedCount} zaten kayıtlı, ${failureCount} hatalı (toplam ${totalAttempted}).`,
         changes: truncateChanges(changes, 50),
         metadata: {
           totalAttempted,
           successCount: results.successCount,
           failureCount,
+          skippedCount,
           failedItems: results.failures.slice(0, 50),
           successItems: results.successes.slice(0, 50),
+          skippedItems: results.skipped.slice(0, 50),
           createdLocations: results.createdLocations.slice(0, 50),
           createdUnits: results.createdUnits.slice(0, 50),
         },

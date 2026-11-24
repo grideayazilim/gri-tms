@@ -169,6 +169,8 @@ export interface BulkImportResult {
   successCount: number;
   successes?: Array<{ row: number; name: string }>;
   failures: Array<{ row: number; name: string; error: string }>;
+  // TC'si sistemde zaten kayıtlı olduğu için eklenmeyen satırlar; hata sayılmaz
+  skipped?: Array<{ row: number; name: string }>;
   createdLocations?: Array<{ name: string; programNo: string }>;
   createdUnits?: Array<{ locationName: string; name: string }>;
 }

@@ -14,6 +14,13 @@ export const importRepo = {
     return res[0];
   },
 
+  async findExistingTcNos(executor: DbExecutor, tcNos: readonly string[]): Promise<Set<string>> {
+    if (tcNos.length === 0) return new Set();
+    const rows = await executor.select({ tcNo: employees.tcNo }).from(employees)
+      .where(inArray(employees.tcNo, [...tcNos]));
+    return new Set(rows.flatMap((row) => (row.tcNo ? [row.tcNo] : [])));
+  },
+
   async findPeriod(executor: DbExecutor, year: number, month: number) {
     const res = await executor.select().from(periods)
       .where(and(eq(periods.year, year), eq(periods.month, month), eq(periods.isDeleted, false)))

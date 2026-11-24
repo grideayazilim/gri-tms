@@ -2,7 +2,7 @@
    IMPORT INTEGRATION TESTS
    POST /api/import/bulk-employees
    ======================================================================== */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import request from 'supertest'
 import { faker } from '@faker-js/faker/locale/tr'
 import app from '../../src/app.js'
@@ -13,8 +13,9 @@ import {
   createUnit,
   createSettings,
 } from '../helpers/testDb.js'
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import { db } from '../../src/config/database.js'
+import { importRepo } from '../../src/repositories/importRepo.js'
 import { auditLogs, employees, locations, units } from '../../database/schema.js'
 
 describe('Import API', () => {
@@ -200,7 +201,7 @@ describe('Toplu import satır izolasyonu', () => {
     await cleanDb()
   })
 
-  it('çakışan TC olan satır atlanır, diğerleri yazılır', async () => {
+  it('kayıtlı TC olan satır hata sayılmadan atlanır, diğerleri yazılır', async () => {
     const admin = await createAdminUser()
     const location = await createLocation({ name: 'MERKEZ' })
     const unit = await createUnit(location.id, { name: 'BIRIM A' })
@@ -224,7 +225,7 @@ describe('Toplu import satır izolasyonu', () => {
     expect(first.status).toBe(200)
     expect(first.body.data.successCount).toBe(1)
 
-    // İkinci parti — 2. satır çakışıyor; 1. ve 3. satır yine de yazılmalı
+    // İkinci parti — 2. satır kayıtlı kişi; atlanır, 1. ve 3. satır yazılır
     const second = await request(app)
       .post('/api/import/bulk-employees')
       .set('Cookie', admin.cookie)
@@ -238,37 +239,38 @@ describe('Toplu import satır izolasyonu', () => {
 
     expect(second.status).toBe(200)
     expect(second.body.data.successCount).toBe(2)
-    expect(second.body.data.failures).toHaveLength(1)
-    expect(second.body.data.failures[0].row).toBe(3)
+    expect(second.body.data.failures).toEqual([])
+    expect(second.body.data.skipped).toEqual([{ row: 3, name: 'AHMET YILMAZ' }])
 
     // DB'de gerçekten 3 kayıt olmalı (1 + 2)
     const rows = await db.select().from(employees)
     expect(rows).toHaveLength(3)
   })
 
+  // Biçimi geçerli ama takvimde olmayan tarih Zod'dan geçer, Postgres'te 22008 hatası verir
   it('hata mesajı ham Postgres detayı sızdırmaz', async () => {
     const admin = await createAdminUser()
     const location = await createLocation({ name: 'MERKEZ' })
     await createUnit(location.id, { name: 'BIRIM A' })
 
-    const row = {
-      tcNo: '44444444444',
-      fullName: 'AHMET YILMAZ',
-      locationName: 'MERKEZ',
-      unitName: 'BIRIM A',
-      ibanNo: 'TR' + '1'.repeat(24),
-      startDate: '2026-02-01',
-    }
-    await request(app).post('/api/import/bulk-employees').set('Cookie', admin.cookie).send({ employees: [row] })
-
     const res = await request(app)
       .post('/api/import/bulk-employees')
       .set('Cookie', admin.cookie)
-      .send({ employees: [row] })
+      .send({
+        employees: [{
+          tcNo: '44444444444',
+          fullName: 'AHMET YILMAZ',
+          locationName: 'MERKEZ',
+          unitName: 'BIRIM A',
+          ibanNo: 'TR' + '1'.repeat(24),
+          startDate: '2026-02-30',
+        }],
+      })
 
     expect(res.status).toBe(200)
-    expect(res.body.data.failures[0].error).toBe('Bu TC No zaten sistemde kayıtlı')
+    expect(res.body.data.failures[0].error).toBe('Kayıt eklenemedi (veri formatı hatalı olabilir)')
     const raw = JSON.stringify(res.body)
+    expect(raw).not.toContain('out of range')
     expect(raw).not.toContain('constraint')
     expect(raw).not.toContain('violates')
     expect(raw).not.toContain('app.employees')
@@ -419,13 +421,10 @@ describe('Toplu import yerleşke ve birim oluşturma', () => {
 
   it('geri alınan satırın oluşturduğu yerleşke sonraki satırda yeniden oluşturulur', async () => {
     const admin = await createAdminUser()
-    const location = await createLocation({ name: 'MERKEZ' })
-    await createUnit(location.id, { name: 'BIRIM A' })
-    const existing = row()
-    await importRows(admin.cookie, [existing])
 
+    // İlk satır yerleşkeyi oluşturduktan sonra Postgres'te geçersiz tarih hatası alır
     const res = await importRows(admin.cookie, [
-      row({ tcNo: existing.tcNo, locationName: 'YENİ YERLEŞKE' }),
+      row({ locationName: 'YENİ YERLEŞKE', startDate: '2026-02-30' }),
       row({ locationName: 'YENİ YERLEŞKE' }),
     ])
 
@@ -518,5 +517,131 @@ describe('Toplu import yerleşke ve birim oluşturma', () => {
       createdLocations: [{ name: 'KUZEY KAMPÜSÜ', programNo: 'KK-0' }],
       createdUnits: [{ locationName: 'KUZEY KAMPÜSÜ', name: 'KANTİN' }],
     })
+  })
+})
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Zaten kayıtlı kişiler
+   TC'si sistemde olan satır hata değildir; "zaten kayıtlı" olarak atlanır.
+   ───────────────────────────────────────────────────────────────────────── */
+describe('Toplu import zaten kayıtlı kişiler', () => {
+  beforeEach(async () => {
+    await cleanDb()
+  })
+
+  let tcCounter = 0
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    tcNo: String(70000000000 + tcCounter++),
+    fullName: 'AYSE KAYA',
+    locationName: 'MERKEZ',
+    unitName: 'BIRIM A',
+    ibanNo: 'TR' + '2'.repeat(24),
+    startDate: '2026-02-01',
+    ...overrides,
+  })
+
+  const importRows = async (cookie: string, rows: Record<string, unknown>[]) =>
+    request(app).post('/api/import/bulk-employees').set('Cookie', cookie).send({ employees: rows })
+
+  const registerEmployee = async (cookie: string) => {
+    const existing = row()
+    const res = await importRows(cookie, [existing])
+    expect(res.body.data.successCount).toBe(1)
+    return existing
+  }
+
+  it('kayıtlı kişinin satırı diğer alanları hatalı olsa da hata yerine atlanır', async () => {
+    const admin = await createAdminUser()
+    const existing = await registerEmployee(admin.cookie)
+
+    const res = await importRows(admin.cookie, [
+      { ...existing, ibanNo: 'TR123', startDate: '01.02.2026', unitName: null },
+    ])
+
+    expect(res.body.data.failures).toEqual([])
+    expect(res.body.data.skipped).toEqual([{ row: 2, name: 'AYSE KAYA' }])
+    expect(await db.select().from(employees)).toHaveLength(1)
+  })
+
+  it('kayıtlı kişinin satırı için yeni yerleşke veya birim oluşturulmaz', async () => {
+    const admin = await createAdminUser()
+    const existing = await registerEmployee(admin.cookie)
+
+    const res = await importRows(admin.cookie, [
+      { ...existing, locationName: 'YENİ YERLEŞKE', unitName: 'YENİ BİRİM' },
+    ])
+
+    expect(res.body.data.skipped).toHaveLength(1)
+    expect(res.body.data.createdLocations).toEqual([])
+    expect(res.body.data.createdUnits).toEqual([])
+    expect(await db.select().from(locations).where(eq(locations.name, 'YENİ YERLEŞKE'))).toHaveLength(0)
+  })
+
+  it('aynı dosyada tekrar eden TC ilk satırda eklenir, sonraki satır atlanır', async () => {
+    const admin = await createAdminUser()
+    const first = row()
+
+    const res = await importRows(admin.cookie, [first, { ...first, fullName: 'AYSE KAYA TEKRAR' }])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.failures).toEqual([])
+    expect(res.body.data.skipped).toEqual([{ row: 3, name: 'AYSE KAYA TEKRAR' }])
+    expect(await db.select().from(employees)).toHaveLength(1)
+  })
+
+  it('kontrolden sonra eklemede çakışan TC de atlanır ve satırın oluşturduğu yerleşke geri alınır', async () => {
+    const admin = await createAdminUser()
+    const existing = await registerEmployee(admin.cookie)
+
+    // Ön kontrol kaydı görmezse ekleme çakışması aynı sonucu vermeli
+    const spy = vi.spyOn(importRepo, 'findExistingTcNos').mockResolvedValueOnce(new Set())
+    const res = await importRows(admin.cookie, [{ ...existing, locationName: 'YENİ YERLEŞKE' }])
+    spy.mockRestore()
+
+    expect(res.body.data.failures).toEqual([])
+    expect(res.body.data.skipped).toEqual([{ row: 2, name: 'AYSE KAYA' }])
+    expect(res.body.data.createdLocations).toEqual([])
+    expect(await db.select().from(locations).where(eq(locations.name, 'YENİ YERLEŞKE'))).toHaveLength(0)
+  })
+
+  it('gerçek hatalar atlananlardan ayrı raporlanır ve audit kaydına üçü de yazılır', async () => {
+    const admin = await createAdminUser()
+    const existing = await registerEmployee(admin.cookie)
+
+    const res = await importRows(admin.cookie, [
+      row(),
+      existing,
+      row({ tcNo: '123' }),
+    ])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.skipped).toEqual([{ row: 3, name: 'AYSE KAYA' }])
+    expect(res.body.data.failures).toHaveLength(1)
+    expect(res.body.data.failures[0]).toMatchObject({ row: 4, error: 'TC No 11 haneli rakam olmalıdır' })
+
+    const [bulkLog] = await db.select().from(auditLogs)
+      .where(eq(auditLogs.action, 'BULK_EMPLOYEE_IMPORT'))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(1)
+    expect(bulkLog?.summary).toBe('Toplu çalışan içe aktarımı: 1 başarılı, 1 zaten kayıtlı, 1 hatalı (toplam 3).')
+    expect(bulkLog?.metadata).toMatchObject({
+      skippedCount: 1,
+      skippedItems: [{ row: 3, name: 'AYSE KAYA' }],
+      failureCount: 1,
+    })
+    expect(bulkLog?.changes).toContain('Satır 3 (AYSE KAYA): Zaten kayıtlı, atlandı')
+  })
+
+  it('tüm satırlar zaten kayıtlıysa da audit kaydı yazılır', async () => {
+    const admin = await createAdminUser()
+    const existing = await registerEmployee(admin.cookie)
+    await db.delete(auditLogs)
+
+    const res = await importRows(admin.cookie, [existing])
+
+    expect(res.body.data.successCount).toBe(0)
+    expect(res.body.data.skipped).toHaveLength(1)
+    const logs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'BULK_EMPLOYEE_IMPORT'))
+    expect(logs).toHaveLength(1)
   })
 })

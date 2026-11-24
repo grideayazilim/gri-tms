@@ -286,7 +286,8 @@
 
     &__stats {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
       gap: 16px;
       margin-bottom: 32px;
 
@@ -304,6 +305,15 @@
 
           .stat-value {
             color: #15803d;
+          }
+        }
+
+        &.skipped {
+          background: var(--bg-color-secondary, #f8fafc);
+          border-color: var(--border-color, #e2e8f0);
+
+          .stat-value {
+            color: var(--text-color-secondary, #64748b);
           }
         }
 

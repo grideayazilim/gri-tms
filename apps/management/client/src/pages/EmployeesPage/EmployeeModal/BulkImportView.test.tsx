@@ -525,7 +525,16 @@ describe('BulkImportView Bileşeni', () => {
 
   describe('sürükle-bırak', () => {
     const uploadBox = () => document.querySelector('.upload-box') as HTMLElement;
-    const dropFiles = (files: File[]) => fireEvent.drop(uploadBox(), { dataTransfer: { files } });
+    const dropFiles = (files: File[]) => fireEvent.drop(uploadBox(), { dataTransfer: { files, types: ['Files'] } });
+    const fileTransfer = () => ({ dropEffect: 'none', types: ['Files'] });
+
+    // jsdom'da DragEvent olmadığı için dataTransfer olay oluşturulduktan sonra atanır
+    const windowDragEvent = (type: 'dragover' | 'drop', types: string[]) => {
+      const event = new Event(type, { cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types } });
+      window.dispatchEvent(event);
+      return event;
+    };
 
     // jsdom'da DragEvent olmadığı için relatedTarget olay oluşturulduktan sonra atanır
     const dragLeaveTo = (target: Element) => {
@@ -582,7 +591,7 @@ describe('BulkImportView Bileşeni', () => {
     it('sürükleme sırasında kutu vurgulanır, kutudan çıkınca vurgu kalkar', () => {
       render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
 
-      fireEvent.dragOver(uploadBox());
+      fireEvent.dragOver(uploadBox(), { dataTransfer: fileTransfer() });
       expect(uploadBox()).toHaveClass('upload-box--dragging');
 
       // Alt öğeye geçiş vurguyu kaldırmamalı
@@ -591,6 +600,135 @@ describe('BulkImportView Bileşeni', () => {
 
       dragLeaveTo(document.body);
       expect(uploadBox()).not.toHaveClass('upload-box--dragging');
+    });
+
+    it('sürüklenen öğe kutuya girince de vurgulanır', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      fireEvent.dragEnter(uploadBox(), { dataTransfer: fileTransfer() });
+
+      expect(uploadBox()).toHaveClass('upload-box--dragging');
+    });
+
+    it('yalnızca kopyalamaya izin veren kaynaklar için bırakma işlemi "copy" olarak işaretlenir', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+      const dataTransfer = fileTransfer();
+
+      fireEvent.dragOver(uploadBox(), { dataTransfer });
+
+      expect(dataTransfer.dropEffect).toBe('copy');
+    });
+
+    it('dosya içermeyen öğe bırakılınca kullanıcı uyarılır', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      fireEvent.drop(uploadBox(), { dataTransfer: { files: [], types: ['text/plain'] } });
+
+      expect(mockToast).toHaveBeenCalledWith({
+        type: 'error',
+        message: 'Bırakılan öğe bir dosya değil. Excel dosyasını klasörden sürükleyip bırakın.',
+      });
+      expect(screen.getByText('Dosya Seç')).toBeInTheDocument();
+    });
+
+    it('kutu dışına bırakılan dosyanın tarayıcıda açılması engellenir', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      expect(windowDragEvent('dragover', ['Files']).defaultPrevented).toBe(true);
+      expect(windowDragEvent('drop', ['Files']).defaultPrevented).toBe(true);
+    });
+
+    it('dosya olmayan sürüklemelere ve görünüm kapandıktan sonra pencereye karışılmaz', () => {
+      const { unmount } = render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+      expect(windowDragEvent('drop', ['text/plain']).defaultPrevented).toBe(false);
+
+      unmount();
+
+      expect(windowDragEvent('drop', ['Files']).defaultPrevented).toBe(false);
+    });
+  });
+
+  describe('zaten kayıtlı kişiler ve satır numaraları', () => {
+    const header = ['tc', 'ad soyad', 'yerleşke', 'birim', 'işe giriş', 'iban'];
+    const dataRow = (i: number) =>
+      [String(10000000000 + i), 'Ali Veli', 'Merkez', 'Kantin', '2024-01-01', 'TR120001001700000123456789'];
+
+    const startImport = async () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+      const input = document.querySelector('#excel-upload') as HTMLInputElement;
+      await userEvent.upload(input, xlsxFile);
+      await waitFor(() => expect(screen.getByText('test-data.xlsx')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByText('İşlemi Başlat'));
+      });
+      await waitFor(() => expect(screen.getByText('İçe Aktarma Tamamlandı')).toBeInTheDocument());
+    };
+
+    it('zaten kayıtlı satırlar hatalı satır sayısına girmez, ayrı gösterilir', async () => {
+      validWorkbook();
+      mockBulkImport.mockResolvedValue({
+        success: true,
+        data: {
+          successCount: 0,
+          failures: [],
+          skipped: [{ row: 2, name: 'ALİ VELİ' }],
+        },
+      });
+
+      await startImport();
+
+      const skippedCard = document.querySelector('.stat-card.skipped');
+      expect(skippedCard).toHaveTextContent('1');
+      expect(skippedCard).toHaveTextContent('Zaten Kayıtlı');
+      expect(document.querySelector('.stat-card.failure')).toHaveTextContent('0');
+      expect(screen.queryByText('Hata Detayları')).not.toBeInTheDocument();
+    });
+
+    it('atlanan satır yoksa "Zaten Kayıtlı" kartı gösterilmez', async () => {
+      validWorkbook();
+
+      await startImport();
+
+      expect(document.querySelector('.stat-card.skipped')).not.toBeInTheDocument();
+    });
+
+    it('parçalardan gelen atlanan satırlar toplanır', async () => {
+      mockReadXlsxFile.mockResolvedValue([header, ...Array.from({ length: 201 }, (_, i) => dataRow(i))]);
+      mockBulkImport
+        .mockResolvedValueOnce({ success: true, data: { successCount: 199, failures: [], skipped: [{ row: 5, name: 'A' }] } })
+        .mockResolvedValueOnce({ success: true, data: { successCount: 0, failures: [], skipped: [{ row: 2, name: 'B' }] } });
+
+      await startImport();
+
+      expect(document.querySelector('.stat-card.skipped')).toHaveTextContent('2');
+    });
+
+    it('ikinci parçadaki hatalı satır Excel\'deki gerçek satır numarasıyla gösterilir', async () => {
+      mockReadXlsxFile.mockResolvedValue([header, ...Array.from({ length: 201 }, (_, i) => dataRow(i))]);
+      mockBulkImport
+        .mockResolvedValueOnce({ success: true, data: { successCount: 200, failures: [] } })
+        .mockResolvedValueOnce({
+          success: true,
+          data: { successCount: 0, failures: [{ row: 2, name: 'SON SATIR', error: 'IBAN eksik' }] },
+        });
+
+      await startImport();
+
+      // 201. kayıt: başlık + 201 satır → Excel'in 202. satırı
+      expect(screen.getByText('Satır 202')).toBeInTheDocument();
+    });
+
+    it('boş satırlar atlansa da hatalı satır Excel\'deki satır numarasıyla gösterilir', async () => {
+      mockReadXlsxFile.mockResolvedValue([header, dataRow(0), [null, null, null, null, null, null], dataRow(1)]);
+      mockBulkImport.mockResolvedValue({
+        success: true,
+        data: { successCount: 1, failures: [{ row: 3, name: 'İKİNCİ KAYIT', error: 'IBAN eksik' }] },
+      });
+
+      await startImport();
+
+      // Sunucunun 3. satırı (ikinci kayıt) boş satır nedeniyle Excel'in 4. satırıdır
+      expect(screen.getByText('Satır 4')).toBeInTheDocument();
     });
   });
 });

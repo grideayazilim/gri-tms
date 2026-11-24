@@ -150,6 +150,29 @@ describe('bulkImportEmployeesSchema', () => {
     expect(result.success).toBe(false)
   })
 
+  it('boşluklu IBAN boşluksuz hale getirilerek kabul edilir', () => {
+    const result = bulkImportEmployeeSchema.safeParse({
+      tcNo: '12345678901', fullName: 'Ahmet Yılmaz', locationName: 'Merkez', ibanNo: 'tr33 0006 1005 1978 6457 8413 26',
+    })
+    expect(result.success && result.data.ibanNo).toBe('TR330006100519786457841326')
+  })
+
+  it('boşluklar silindikten sonra da eksik kalan IBAN reddedilir', () => {
+    const result = bulkImportEmployeeSchema.safeParse({
+      tcNo: '12345678901', fullName: 'Ahmet Yılmaz', locationName: 'Merkez', ibanNo: 'TR33 0006 1005',
+    })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.errors[0]?.message).toBe('IBAN "TR" ile başlamalı ve ardından 24 rakam içermelidir')
+    }
+  })
+
+  it('IBAN null veya verilmemişse şema geçer', () => {
+    const base = { tcNo: '12345678901', fullName: 'Ahmet Yılmaz', locationName: 'Merkez' }
+    expect(bulkImportEmployeeSchema.safeParse(base).success).toBe(true)
+    expect(bulkImportEmployeeSchema.safeParse({ ...base, ibanNo: null }).success).toBe(true)
+  })
+
   it('11 haneli olmayan tcNo reddeder', () => {
     const result = bulkImportEmployeesSchema.safeParse({
       employees: [{ tcNo: '123', fullName: 'Ahmet Yılmaz', locationName: 'Merkez' }],

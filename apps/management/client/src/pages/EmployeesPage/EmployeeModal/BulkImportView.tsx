@@ -39,6 +39,13 @@ function getFieldKey(header: string): string | null {
   return bestKey;
 }
 
+const ACCEPTED_EXTENSIONS = ['.xlsx', '.xls'];
+
+function isExcelFile(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
 function formatExcelDate(val: unknown): string | null {
   if (!val) return null;
   if (val instanceof Date) return val.toISOString().split('T')[0] ?? null;
@@ -190,6 +197,7 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
   const [importProgress, setImportProgress] = useState({ current: 0, total: 0 });
   const [importReport, setImportReport] = useState<BulkImportResult | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const setStatus = (status: 'idle' | 'importing' | 'done') => {
@@ -202,6 +210,29 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
     if (!file) return;
     setSelectedFile(file);
     e.target.value = '';
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  // Alt öğelere geçerken de dragleave tetiklenir; yalnızca kutudan gerçekten çıkınca kapatılır
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    if (!isExcelFile(file)) {
+      toast({ type: 'error', message: 'Yalnızca Excel dosyası (.xlsx, .xls) yüklenebilir.' });
+      return;
+    }
+    setSelectedFile(file);
   };
 
   const startImport = async () => {
@@ -321,13 +352,18 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
   }
 
   return (
-    <div className="upload-box">
+    <div
+      className={`upload-box ${isDragging ? 'upload-box--dragging' : ''}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="upload-box__content">
         {!selectedFile ? (
           <>
             <FiUploadCloud className="upload-icon" />
             <h3>Excel Dosyası Yükle</h3>
-            <p>Toplu eklemek istediğiniz öğrenci/çalışan listesini yükleyin.</p>
+            <p>Toplu eklemek istediğiniz öğrenci/çalışan listesini buraya sürükleyip bırakın ya da dosya seçin.</p>
             <div className="import-info-banner">
               <FiInfo />
               <p>
@@ -342,7 +378,7 @@ const BulkImportView = ({ onClose, onBusyChange, onImportSuccess }: BulkImportVi
               ref={fileInputRef}
               type="file"
               id="excel-upload"
-              accept=".xlsx,.xls"
+              accept={ACCEPTED_EXTENSIONS.join(',')}
               className="file-input-hidden"
               onChange={handleFileUpload}
             />

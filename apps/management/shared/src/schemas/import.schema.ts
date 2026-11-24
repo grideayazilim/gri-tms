@@ -4,6 +4,8 @@
    ============================================ */
 import { z } from 'zod';
 
+import { normalizeIban } from '../utils/ibanUtils';
+
 export const importEmployeeSchema = z.object({
     // employee.schema.ts ile aynı validasyon uygulandı
     tcNo: z
@@ -58,10 +60,11 @@ export const bulkImportEmployeeSchema = z
         locationName: z.string().trim().min(1, 'Yerleşke adı zorunludur').max(120, 'Yerleşke adı en fazla 120 karakter olabilir'),
         programNo: z.string().trim().max(50, 'Program numarası en fazla 50 karakter olabilir').optional().nullable(),
         unitName: z.string().trim().max(120, 'Birim adı en fazla 120 karakter olabilir').optional().nullable(),
+        // Excel'de dörtlü gruplar halinde yazılan IBAN boşluksuz kaydedilir
         ibanNo: z
             .string()
-            .trim()
-            .regex(/^TR\d{24}$/, 'IBAN "TR" ile başlamalı ve ardından 24 rakam içermelidir')
+            .transform(normalizeIban)
+            .pipe(z.string().regex(/^TR\d{24}$/, 'IBAN "TR" ile başlamalı ve ardından 24 rakam içermelidir'))
             .optional()
             .nullable(),
         phoneNo: z.string().trim().max(30, 'Telefon en fazla 30 karakter olabilir').optional().nullable(),

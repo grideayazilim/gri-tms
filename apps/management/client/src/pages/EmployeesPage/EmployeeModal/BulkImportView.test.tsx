@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, createEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import BulkImportView from './BulkImportView';
@@ -520,6 +520,77 @@ describe('BulkImportView Bileşeni', () => {
 
       await waitFor(() => expect(screen.getByText('İçe Aktarma Tamamlandı')).toBeInTheDocument());
       expect(screen.queryByText('Oluşturulan Yerleşke ve Birimler')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('sürükle-bırak', () => {
+    const uploadBox = () => document.querySelector('.upload-box') as HTMLElement;
+    const dropFiles = (files: File[]) => fireEvent.drop(uploadBox(), { dataTransfer: { files } });
+
+    // jsdom'da DragEvent olmadığı için relatedTarget olay oluşturulduktan sonra atanır
+    const dragLeaveTo = (target: Element) => {
+      const event = createEvent.dragLeave(uploadBox());
+      Object.defineProperty(event, 'relatedTarget', { value: target });
+      fireEvent(uploadBox(), event);
+    };
+
+    it('Excel dosyası bırakılınca seçili dosya olarak gösterilir', async () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      dropFiles([xlsxFile]);
+
+      await waitFor(() => expect(screen.getByText('test-data.xlsx')).toBeInTheDocument());
+      expect(screen.getByText('İşlemi Başlat')).toBeInTheDocument();
+    });
+
+    it('bırakılan dosyayla import başlatılabilir', async () => {
+      validWorkbook();
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      dropFiles([xlsxFile]);
+      await waitFor(() => expect(screen.getByText('İşlemi Başlat')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByText('İşlemi Başlat'));
+      });
+
+      await waitFor(() => expect(screen.getByText('İçe Aktarma Tamamlandı')).toBeInTheDocument());
+      expect(mockReadXlsxFile).toHaveBeenCalledWith(xlsxFile);
+    });
+
+    it('Excel olmayan dosya reddedilir ve hata gösterilir', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      dropFiles([new File(['x'], 'liste.pdf', { type: 'application/pdf' })]);
+
+      expect(mockToast).toHaveBeenCalledWith({
+        type: 'error',
+        message: 'Yalnızca Excel dosyası (.xlsx, .xls) yüklenebilir.',
+      });
+      expect(screen.getByText('Dosya Seç')).toBeInTheDocument();
+    });
+
+    it('dosya seçiliyken bırakılan yeni dosya seçimi değiştirir', async () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+      dropFiles([xlsxFile]);
+      await waitFor(() => expect(screen.getByText('test-data.xlsx')).toBeInTheDocument());
+
+      dropFiles([new File(['y'], 'yeni-liste.XLSX')]);
+
+      await waitFor(() => expect(screen.getByText('yeni-liste.XLSX')).toBeInTheDocument());
+    });
+
+    it('sürükleme sırasında kutu vurgulanır, kutudan çıkınca vurgu kalkar', () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+
+      fireEvent.dragOver(uploadBox());
+      expect(uploadBox()).toHaveClass('upload-box--dragging');
+
+      // Alt öğeye geçiş vurguyu kaldırmamalı
+      dragLeaveTo(screen.getByText('Dosya Seç'));
+      expect(uploadBox()).toHaveClass('upload-box--dragging');
+
+      dragLeaveTo(document.body);
+      expect(uploadBox()).not.toHaveClass('upload-box--dragging');
     });
   });
 });

@@ -494,6 +494,16 @@ describe('Toplu import yerleşke ve birim oluşturma', () => {
     expect(await db.select().from(locations)).toHaveLength(0)
   })
 
+  it("boşluklu IBAN boşluksuz kaydedilir", async () => {
+    const admin = await createAdminUser()
+
+    const res = await importRows(admin.cookie, [row({ ibanNo: 'TR33 0006 1005 1978 6457 8413 26' })])
+
+    expect(res.body.data.successCount).toBe(1)
+    const [employee] = await db.select().from(employees)
+    expect(employee?.ibanNo).toBe('TR330006100519786457841326')
+  })
+
   it('oluşturulan yerleşke ve birim için audit kaydı yazılır', async () => {
     const admin = await createAdminUser()
 

@@ -13,6 +13,7 @@ export * from './types/queries';
 
 // Yardımcı Fonksiyonlar (Utils)
 export * from './utils/phoneUtils';
+export * from './utils/ibanUtils';
 
 // Sabitler (Constants)
 export * from './constants/markers';

@@ -78,6 +78,11 @@
       transform: translateY(-2px);
     }
 
+    &--dragging {
+      border-color: var(--primary-color, #2563eb);
+      background: rgba(37, 99, 235, 0.06);
+    }
+
     &__content {
       padding: 48px 32px;
       display: flex;

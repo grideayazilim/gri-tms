@@ -35,6 +35,7 @@ vi.mock('./EmployeeModal/EmployeeModal', () => ({
 const mockFetchEmployees = vi.fn();
 const mockRemoveEmployee = vi.fn();
 const mockAddEmployee = vi.fn();
+const mockRefreshOptions = vi.fn();
 
 const mockEmployees = [
   { 
@@ -72,6 +73,7 @@ vi.mock('../../hooks/data/useLocationUnitFilter', () => ({
   useLocationUnitFilter: () => ({
     locationOptions: [],
     unitOptions: [],
+    refreshOptions: mockRefreshOptions,
     isLoading: false
   }),
 }));
@@ -218,6 +220,7 @@ describe('EmployeesPage (Personel Yönetimi)', () => {
       expect(mockAddEmployee).toHaveBeenCalled();
       expect(mockFetchEmployees).toHaveBeenCalledWith(expect.objectContaining({ page: 1 }));
     });
+    expect(mockRefreshOptions).not.toHaveBeenCalled();
   });
 
   it('toplu içe aktarma başarılı olduğunda ve modal kapatıldığında liste 1. sayfaya sıfırlanıp yenilenmeli', async () => {
@@ -236,6 +239,7 @@ describe('EmployeesPage (Personel Yönetimi)', () => {
 
     await waitFor(() => {
       expect(mockFetchEmployees).toHaveBeenCalledWith(expect.objectContaining({ page: 1 }));
+      expect(mockRefreshOptions).toHaveBeenCalledTimes(1);
     });
   });
 });

@@ -44,7 +44,7 @@ const EmployeesPage = () => {
   }, [handleFilterChange]);
 
 
-  const { locationOptions, unitOptions } = useLocationUnitFilter(
+  const { locationOptions, unitOptions, refreshOptions } = useLocationUnitFilter(
     filters.locationId || '',
     handleFilterChangeAndReset,
   );
@@ -104,6 +104,7 @@ const EmployeesPage = () => {
 
   const handleAdd = async () => {
     let importedAny = false;
+    let bulkImported = false;
     await showModal({
       title: 'Yeni Çalışan Ekle',
       size: 'medium',
@@ -112,6 +113,7 @@ const EmployeesPage = () => {
           onClose={() => closeModal(null)}
           onImportSuccess={() => {
             importedAny = true;
+            bulkImported = true;
           }}
           onSave={async (newData) => {
             const result = await addEmployee(newData);
@@ -130,6 +132,8 @@ const EmployeesPage = () => {
       fetchEmployees({ ...apiParams, page: 1, limit: PAGE_LIMIT });
       setPage(1);
     }
+    // Toplu içe aktarım yeni yerleşke/birim açmış olabilir
+    if (bulkImported) void refreshOptions();
   };
 
   const headerActions = (

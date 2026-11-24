@@ -99,4 +99,30 @@ describe('useLocationUnitFilter hook', () => {
       { label: 'İnsan Kaynakları', value: '11' },
     ]);
   });
+
+  it('refreshOptions birim filtresini sıfırlamadan yerleşkeleri ve seçili yerleşkenin birimlerini yenilemeli', async () => {
+    const handleChange = vi.fn();
+    const { result } = renderHook(() => useLocationUnitFilter('1', handleChange));
+    vi.clearAllMocks();
+
+    await act(async () => {
+      await result.current.refreshOptions();
+    });
+
+    expect(mockFetchLocations).toHaveBeenCalledTimes(1);
+    expect(mockFetchUnitsByLocation).toHaveBeenCalledWith('1');
+    expect(handleChange).not.toHaveBeenCalled();
+  });
+
+  it('yerleşke seçili değilken refreshOptions yalnızca yerleşkeleri yenilemeli', async () => {
+    const { result } = renderHook(() => useLocationUnitFilter('', vi.fn()));
+    vi.clearAllMocks();
+
+    await act(async () => {
+      await result.current.refreshOptions();
+    });
+
+    expect(mockFetchLocations).toHaveBeenCalledTimes(1);
+    expect(mockFetchUnitsByLocation).not.toHaveBeenCalled();
+  });
 });

@@ -56,6 +56,7 @@ export const bulkImportEmployeeSchema = z
         tcNo: z.string().trim().regex(/^\d{11}$/, 'TC No 11 haneli rakam olmalıdır'),
         fullName: z.string().trim().min(1, 'Ad Soyad zorunludur').max(120, 'Ad Soyad en fazla 120 karakter olabilir'),
         locationName: z.string().trim().min(1, 'Yerleşke adı zorunludur').max(120, 'Yerleşke adı en fazla 120 karakter olabilir'),
+        programNo: z.string().trim().max(50, 'Program numarası en fazla 50 karakter olabilir').optional().nullable(),
         unitName: z.string().trim().max(120, 'Birim adı en fazla 120 karakter olabilir').optional().nullable(),
         ibanNo: z
             .string()

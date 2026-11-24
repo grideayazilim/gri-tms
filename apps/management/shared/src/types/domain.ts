@@ -169,6 +169,8 @@ export interface BulkImportResult {
   successCount: number;
   successes?: Array<{ row: number; name: string }>;
   failures: Array<{ row: number; name: string; error: string }>;
+  createdLocations?: Array<{ name: string; programNo: string }>;
+  createdUnits?: Array<{ locationName: string; name: string }>;
 }
 
 // ─── Export ───────────────────────────────────────────────────────────────────

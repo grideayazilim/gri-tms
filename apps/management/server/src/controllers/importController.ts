@@ -4,29 +4,21 @@
    ======================================================================== */
 import { sql } from 'drizzle-orm';
 
-import { db, withDrizzleTransaction } from '../config/database.js';
+import { withDrizzleTransaction } from '../config/database.js';
+import type { TransactionClient } from '../config/database.js';
 import { createAuditLog, buildActor, truncateChanges } from '../utils/auditLogger.js';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE, BulkImportEnvelopeType, bulkImportEmployeeSchema, normalizePhone } from '@timesheet/shared';
+import type { BulkImportResult } from '@timesheet/shared';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
-import { conflict } from '../utils/AppError.js';
+import { isUniqueViolation } from '../utils/AppError.js';
+import { createLocationMatcher } from '../utils/locationMatcher.js';
+import type { LocationMatcher } from '../utils/locationMatcher.js';
 import { importRepo } from '../repositories/importRepo.js';
+import * as locationRepo from '../repositories/locationRepo.js';
 import logger from '../utils/logger.js';
 
-/* Ham Postgres hata metinleri (kısıt adları, tablo adları) yanıta
-   gitmesin. Yalnızca bizim ürettiğimiz doğrulama mesajları geçer. */
-const SAFE_MESSAGES = new Set([
-  'TC No eksik',
-  'Ad Soyad eksik',
-  'Yerleşke adı eksik',
-  'İşe Giriş tarihi eksik',
-  'IBAN eksik',
-  'Birim adı zorunludur',
-  'Bu TC No zaten sistemde kayıtlı',
-]);
-
-/* Satır doğrulaması controller içinde yapıldığı için Zod mesajları kullanıcıya
-   ulaşmalı. Bunlar bizim yazdığımız sabit metinler; ayrı bir hata tipi olduğu
-   için safeImportMessage onları filtrelemeden geçirir. */
+/* Kullanıcıya gösterilmesi güvenli satır hataları. Bu tipte olmayan hatalar (ham
+   Postgres mesajları gibi) safeImportMessage tarafından genel bir mesajla gizlenir. */
 class RowValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -37,8 +29,6 @@ class RowValidationError extends Error {
 function safeImportMessage(err: unknown): string {
   if (err instanceof RowValidationError) return err.message;
   const raw = err instanceof Error ? err.message : String(err);
-  // Yerleşke/birim bulunamadı mesajları tırnakla başlar: 'X' adında ...
-  if (SAFE_MESSAGES.has(raw) || raw.startsWith("'")) return raw;
   logger.warn('Toplu içe aktarım satır hatası', { error: raw });
   return 'Kayıt eklenemedi (veri formatı hatalı olabilir)';
 }
@@ -50,6 +40,94 @@ function rowName(row: unknown): string {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : 'Bilinmiyor';
 }
 
+// ============================================================
+// Yerleşke / birim yerleşimi
+// ============================================================
+
+type AuditActor = ReturnType<typeof buildActor>;
+
+interface Placement {
+  location: { id: string; name: string; programNo: string; isNew: boolean };
+  unit: { id: string; locationId: string; name: string; isNew: boolean };
+}
+
+interface PlacementRequest {
+  locationName: string;
+  programNo: string | null;
+  unitName: string;
+}
+
+// Elle yerleşke/birim ekleme import kilidini almadığı için aynı anda oluşan kayıt çakışabilir
+function rethrowAsConcurrentCreate(err: unknown): never {
+  if (isUniqueViolation(err)) {
+    throw new RowValidationError('Yerleşke veya birim aynı anda başka bir işlemle oluşturuldu, lütfen tekrar deneyin');
+  }
+  throw err;
+}
+
+/* Satırın yerleşke ve birimini bulur, sistemde yoksa oluşturur. Oluşturulan kayıtlar
+   eşleştiriciye burada eklenmez; satır geri alınabileceği için RELEASE sonrası eklenir. */
+async function resolvePlacement(
+  tx: TransactionClient,
+  actor: AuditActor,
+  matcher: LocationMatcher,
+  { locationName, programNo, unitName }: PlacementRequest,
+): Promise<Placement> {
+  const locationResolution = matcher.resolveLocation(locationName, programNo);
+  if (locationResolution.status === 'conflict') throw new RowValidationError(locationResolution.message);
+
+  let location: Placement['location'];
+  if (locationResolution.status === 'existing') {
+    const { id, name, programNo: existingProgramNo } = locationResolution.location;
+    location = { id, name, programNo: existingProgramNo, isNew: false };
+  } else {
+    const { name, programNo: newProgramNo } = locationResolution;
+    const created = await locationRepo
+      .createLocation(tx, { name, programNo: newProgramNo })
+      .catch(rethrowAsConcurrentCreate);
+
+    await createAuditLog(tx, {
+      action: AUDIT_ACTION.LOCATION_CREATE,
+      actor,
+      entityType: AUDIT_ENTITY_TYPE.LOCATION,
+      entityId: created.id,
+      summary: `${created.name} adlı yeni yerleşke Excel içe aktarımıyla oluşturuldu.`,
+      metadata: { programNo: created.programNo },
+    });
+    location = { id: created.id, name: created.name, programNo: created.programNo, isNew: true };
+  }
+
+  const unitResolution = matcher.resolveUnit(location, unitName);
+  if (unitResolution.status === 'conflict') throw new RowValidationError(unitResolution.message);
+
+  if (unitResolution.status === 'existing') {
+    const { id, locationId, name } = unitResolution.unit;
+    return { location, unit: { id, locationId, name, isNew: false } };
+  }
+
+  const createdUnit = await locationRepo
+    .createUnit(tx, { locationId: location.id, name: unitResolution.name })
+    .catch(rethrowAsConcurrentCreate);
+
+  await createAuditLog(tx, {
+    action: AUDIT_ACTION.UNIT_CREATE,
+    actor,
+    entityType: AUDIT_ENTITY_TYPE.UNIT,
+    entityId: createdUnit.id,
+    summary: `${location.name} yerleşkesinde "${createdUnit.name}" adlı yeni birim Excel içe aktarımıyla oluşturuldu.`,
+    metadata: { locationId: location.id, locationName: location.name },
+  });
+
+  return {
+    location,
+    unit: { id: createdUnit.id, locationId: createdUnit.locationId, name: createdUnit.name, isNew: true },
+  };
+}
+
+// ============================================================
+// Toplu çalışan içe aktarımı
+// ============================================================
+
 export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown, BulkImportEnvelopeType>(async (req, res) => {
   const { employees } = req.body;
 
@@ -57,28 +135,23 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
     throw new Error("Geçersiz veri formatı. 'employees' dizisi bekleniyor.");
   }
 
-  const locations = await importRepo.getAllLocations(db);
-  const unitsList = await importRepo.getAllUnits(db);
-
-  const normalize = (str: string) =>
-    String(str || '')
-      .trim()
-      .toLocaleLowerCase('tr-TR');
-
-  const locationMap = new Map<string, string>(locations.map((l) => [normalize(l.name), l.id]));
-  const unitMap = new Map<string, string>();
-
-  unitsList.forEach((u) => {
-    unitMap.set(`${u.locationId}-${normalize(u.name)}`, u.id);
-  });
-
-  const results = {
+  const actor = buildActor(req);
+  const results: Required<BulkImportResult> = {
     successCount: 0,
-    successes: [] as { row: number; name: string }[],
-    failures: [] as { row: number; name: string; error: string }[],
+    successes: [],
+    failures: [],
+    createdLocations: [],
+    createdUnits: [],
   };
 
   await withDrizzleTransaction(async (tx) => {
+    // Kilit alınmadan okunan liste, eşzamanlı import'un oluşturduğu kayıtları kaçırır
+    await importRepo.lockBulkImport(tx);
+    const matcher = createLocationMatcher(
+      await importRepo.getAllLocations(tx),
+      await importRepo.getAllUnits(tx),
+    );
+
     for (const [index, emp] of employees.entries()) {
       const rowNumber = index + 2;
       /* PostgreSQL'de bir statement hata verirse tüm transaction ABORTED olur;
@@ -104,6 +177,7 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
           tcNo,
           fullName,
           locationName,
+          programNo,
           unitName,
           ibanNo,
           phoneNo,
@@ -111,18 +185,15 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
           endDate,
         } = parsed.data;
 
-        if (!tcNo) throw new Error('TC No eksik');
-        if (!fullName) throw new Error('Ad Soyad eksik');
-        if (!locationName) throw new Error('Yerleşke adı eksik');
-        if (!startDate) throw new Error('İşe Giriş tarihi eksik');
-        if (!ibanNo) throw new Error('IBAN eksik');
+        if (!startDate) throw new RowValidationError('İşe Giriş tarihi eksik');
+        if (!ibanNo) throw new RowValidationError('IBAN eksik');
+        if (!unitName) throw new RowValidationError('Birim adı zorunludur');
 
-        const locId = locationMap.get(normalize(locationName));
-        if (!locId) throw new Error(`'${locationName}' adında bir yerleşke bulunamadı`);
-
-        const unitId = unitName ? unitMap.get(`${locId}-${normalize(unitName)}`) : undefined;
-        if (unitName && !unitId) throw new Error(`'${locationName}' yerleşkesinde '${unitName}' adında bir birim bulunamadı`);
-        if (!unitId) throw new Error('Birim adı zorunludur');
+        const placement = await resolvePlacement(tx, actor, matcher, {
+          locationName,
+          programNo: programNo || null,
+          unitName,
+        });
 
         // Çalışan adı her zaman büyük harfle kaydedilir (resmi belge gereği)
         const nameParts = fullName.trim().toLocaleUpperCase('tr-TR').split(/\s+/);
@@ -130,22 +201,32 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
         const firstName = nameParts.join(' ');
 
         const insertRes = await importRepo.insertEmployeeOnConflictDoNothing(tx, {
-          tcNo: tcNo.toString().trim(),
+          tcNo,
           firstName,
           lastName,
-          ibanNo: ibanNo || null,
+          ibanNo,
           phoneNo: phoneNo ? normalizePhone(phoneNo) : null,
-          unitId: unitId,
-          startDate: (startDate || new Date().toISOString().split('T')[0]) as string,
+          unitId: placement.unit.id,
+          startDate,
           endDate: endDate || null,
           isActive: true,
         });
 
         if (!insertRes) {
-          throw conflict('Bu TC No zaten sistemde kayıtlı');
+          throw new RowValidationError('Bu TC No zaten sistemde kayıtlı');
         }
 
         await tx.execute(sql.raw(`RELEASE SAVEPOINT ${savepoint}`));
+
+        const { location, unit } = placement;
+        if (location.isNew) {
+          matcher.addLocation(location);
+          results.createdLocations.push({ name: location.name, programNo: location.programNo });
+        }
+        if (unit.isNew) {
+          matcher.addUnit(unit);
+          results.createdUnits.push({ locationName: location.name, name: unit.name });
+        }
 
         results.successes.push({
           row: rowNumber,
@@ -179,7 +260,7 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
 
       await createAuditLog(tx, {
         action: AUDIT_ACTION.BULK_EMPLOYEE_IMPORT,
-        actor: buildActor(req),
+        actor,
         entityType: AUDIT_ENTITY_TYPE.EMPLOYEE,
         entityId: null,
         summary: `Toplu çalışan içe aktarımı: ${results.successCount} başarılı, ${failureCount} hatalı (toplam ${totalAttempted}).`,
@@ -190,6 +271,8 @@ export const bulkImportEmployees = asyncHandler<Record<string, string>, unknown,
           failureCount,
           failedItems: results.failures.slice(0, 50),
           successItems: results.successes.slice(0, 50),
+          createdLocations: results.createdLocations.slice(0, 50),
+          createdUnits: results.createdUnits.slice(0, 50),
         },
       });
     }

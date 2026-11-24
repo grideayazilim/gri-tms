@@ -32,6 +32,13 @@ function isRecordWithCode(err: unknown): err is { code: string } {
   return typeof err === 'object' && err !== null && 'code' in err;
 }
 
+/** Drizzle, pg hatasını DrizzleQueryError içinde `.cause` olarak sarar. */
+export function isUniqueViolation(err: unknown): boolean {
+  if (isRecordWithCode(err) && err.code === PG_UNIQUE_VIOLATION) return true;
+  const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
+  return isRecordWithCode(cause) && cause.code === PG_UNIQUE_VIOLATION;
+}
+
 /**
  * Verilen hatayı kontrol eder; eğer Postgres unique violation ise belirtilen
  * mesajla `conflict` (409) hatası fırlatır, değilse hatayı yeniden fırlatır.

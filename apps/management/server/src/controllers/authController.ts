@@ -22,7 +22,7 @@ import { createAuditLog, buildActor } from '../utils/auditLogger.js';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE, USER_STATUS, USER_ROLE } from '@timesheet/shared';
 import type { JwtPayload, SignUpType, SignInType, InitialPasswordType } from '@timesheet/shared';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
-import { unauthorized, forbidden, badRequest, notFound, rethrowIfNotUniqueViolation } from '../utils/AppError.js';
+import { unauthorized, forbidden, badRequest, notFound, rethrowIfNotUniqueViolation, isUniqueViolation } from '../utils/AppError.js';
 import { ok, created } from '../utils/responses.js';
 import * as userRepo from '../repositories/userRepo.js';
 import logger from '../utils/logger.js';
@@ -131,18 +131,6 @@ export const register = asyncHandler<Record<string, string>, unknown, SignUpType
   return created(res, { pending: true },
     'Kayıt talebiniz alındı. Yönetici onayından sonra giriş yapabilirsiniz.');
 });
-
-/** Drizzle, pg hatasını DrizzleQueryError içinde `.cause` olarak sarar. */
-function isUniqueViolation(err: unknown): boolean {
-  const direct = typeof err === 'object' && err !== null && 'code' in err
-    ? (err as { code?: unknown }).code
-    : undefined;
-  if (direct === '23505') return true;
-
-  const cause = err instanceof Error ? (err as { cause?: unknown }).cause : undefined;
-  return typeof cause === 'object' && cause !== null && 'code' in cause
-    && (cause as { code?: unknown }).code === '23505';
-}
 
 /* ── Giriş ────────────────────────────────────────────────────────────────── */
 

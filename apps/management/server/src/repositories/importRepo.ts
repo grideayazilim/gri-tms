@@ -1,4 +1,4 @@
-import { eq, and, ilike, inArray, asc } from 'drizzle-orm';
+import { eq, and, inArray, asc, sql } from 'drizzle-orm';
 import { units, employees, periods, timesheets, timesheetDays, locations, settings } from '../../database/schema.js';
 import type { EmployeeInsert, EmployeeRow, TimesheetDayInsert } from '../../database/schema.js';
 import type { DbExecutor } from '../types/db.js';
@@ -19,6 +19,11 @@ export const importRepo = {
       .where(and(eq(periods.year, year), eq(periods.month, month), eq(periods.isDeleted, false)))
       .limit(1);
     return res[0];
+  },
+
+  // Eşzamanlı iki import aynı yerleşkeyi ya da aynı Program No'yu oluşturmasın
+  async lockBulkImport(executor: DbExecutor) {
+    await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtext('bulk_employee_import'))`);
   },
 
   async getAllLocations(executor: DbExecutor) {

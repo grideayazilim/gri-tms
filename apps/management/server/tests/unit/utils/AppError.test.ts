@@ -8,6 +8,7 @@ import {
   conflict,
   locked,
   rethrowIfNotUniqueViolation,
+  isUniqueViolation,
 } from '../../../src/utils/AppError.js'
 
 describe('AppError', () => {
@@ -109,5 +110,23 @@ describe('rethrowIfNotUniqueViolation', () => {
 
   it('null hata ise yeniden fırlatır', () => {
     expect(() => rethrowIfNotUniqueViolation(null, 'msg')).toThrow()
+  })
+})
+
+describe('isUniqueViolation', () => {
+  it('doğrudan 23505 kodlu hatayı tanır', () => {
+    expect(isUniqueViolation({ code: '23505' })).toBe(true)
+  })
+
+  it('Drizzle tarafından cause içine sarılmış 23505 hatasını tanır', () => {
+    const wrapped = new Error('Failed query', { cause: { code: '23505' } })
+    expect(isUniqueViolation(wrapped)).toBe(true)
+  })
+
+  it('farklı PG kodlarını ve kodsuz hataları reddeder', () => {
+    expect(isUniqueViolation({ code: '23503' })).toBe(false)
+    expect(isUniqueViolation(new Error('Failed query', { cause: { code: '23503' } }))).toBe(false)
+    expect(isUniqueViolation(new Error('bağlantı hatası'))).toBe(false)
+    expect(isUniqueViolation(null)).toBe(false)
   })
 })

@@ -45,8 +45,8 @@ Object.defineProperty(xlsxFile, 'arrayBuffer', {
 
 function validWorkbook() {
   mockReadXlsxFile.mockResolvedValue([
-    ['tc', 'ad soyad', 'yerleşke', 'işe giriş', 'iban', 'telefon'],
-    ['11111111111', 'Ali Veli', 'Merkez', '2024-01-01', 'TR12 0001 0017 0000 0123 4567 89', '05551234567'],
+    ['tc', 'ad soyad', 'yerleşke', 'birim', 'işe giriş', 'iban', 'telefon'],
+    ['11111111111', 'Ali Veli', 'Merkez', 'Kantin', '2024-01-01', 'TR12 0001 0017 0000 0123 4567 89', '05551234567'],
   ]);
 }
 
@@ -66,7 +66,7 @@ describe('BulkImportView Bileşeni', () => {
   it('zorunlu sütun bilgileri gösterilmeli', () => {
     render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
 
-    expect(screen.getByText(/TC, Ad Soyad, Yerleşke, İşe Giriş ve IBAN/)).toBeInTheDocument();
+    expect(screen.getByText(/TC, Ad Soyad, Yerleşke, Birim, İşe Giriş ve IBAN/)).toBeInTheDocument();
   });
 
   it('dosya seçildiğinde arayüz seçilen dosyayı göstermeli', async () => {
@@ -123,8 +123,8 @@ describe('BulkImportView Bileşeni', () => {
 
   it('telefon sütunu olmadan da başarılı import yapılabilmeli', async () => {
     mockReadXlsxFile.mockResolvedValue([
-      ['tc', 'ad soyad', 'yerleşke', 'işe giriş', 'iban'],
-      ['11111111111', 'Ali Veli', 'Merkez', '2024-01-01', 'TR120001001700000123456789'],
+      ['tc', 'ad soyad', 'yerleşke', 'birim', 'işe giriş', 'iban'],
+      ['11111111111', 'Ali Veli', 'Merkez', 'Kantin', '2024-01-01', 'TR120001001700000123456789'],
     ]);
     mockBulkImport.mockResolvedValue({ success: true, data: { successCount: 1, failures: [] } });
 
@@ -418,5 +418,108 @@ describe('BulkImportView Bileşeni', () => {
     expect(screen.getByText('Satır 7')).toBeInTheDocument();
     expect(screen.getByText('AHMET YILMAZ')).toBeInTheDocument();
     expect(screen.getByText('TC No 11 haneli rakam olmalıdır')).toBeInTheDocument();
+  });
+
+  describe('yerleşke ve birim sütunları', () => {
+    const startImport = async () => {
+      render(<BulkImportView onClose={vi.fn()} onBusyChange={vi.fn()} />);
+      const input = document.querySelector('#excel-upload') as HTMLInputElement;
+      await userEvent.upload(input, xlsxFile);
+      await waitFor(() => expect(screen.getByText('test-data.xlsx')).toBeInTheDocument());
+      await act(async () => {
+        fireEvent.click(screen.getByText('İşlemi Başlat'));
+      });
+    };
+
+    it('Birim sütunu yoksa hata toast\'ı gösterilmeli', async () => {
+      mockReadXlsxFile.mockResolvedValue([
+        ['tc', 'ad soyad', 'yerleşke', 'işe giriş', 'iban'],
+        ['11111111111', 'Ali Veli', 'Merkez', '2024-01-01', 'TR120001001700000123456789'],
+      ]);
+
+      await startImport();
+
+      await waitFor(() => {
+        expect(mockToast).toHaveBeenCalledWith({
+          type: 'error',
+          message: 'Gerekli sütunlar bulunamadı (TC No, Ad Soyad, Yerleşke, Birim, İşe Giriş, IBAN).',
+        });
+      });
+      expect(mockBulkImport).not.toHaveBeenCalled();
+    });
+
+    it('başlıklar en uzun eşleşmeyle tanınır ve Program No gönderilir', async () => {
+      mockReadXlsxFile.mockResolvedValue([
+        ['TC Kimlik No', 'Ad Soyad', 'Yerleşke Adı', 'Yerleşke Program No', 'Birim Adı', 'İşe Giriş Tarihi', 'Çıkış Tarihi', 'IBAN'],
+        ['11111111111', 'Ali Veli', 'Merkez', ' 012345 ', 'Kantin', '2024-01-01', '2024-06-30', 'TR120001001700000123456789'],
+      ]);
+
+      await startImport();
+
+      await waitFor(() => expect(mockBulkImport).toHaveBeenCalled());
+      expect(mockBulkImport.mock.calls[0]?.[0]).toEqual({
+        employees: [expect.objectContaining({
+          tcNo: '11111111111',
+          fullName: 'ALİ VELİ',
+          locationName: 'MERKEZ',
+          programNo: '012345',
+          unitName: 'KANTİN',
+          startDate: '2024-01-01',
+          endDate: '2024-06-30',
+        })],
+      });
+    });
+
+    it('Program No sütunu yoksa programNo null gönderilir', async () => {
+      validWorkbook();
+
+      await startImport();
+
+      await waitFor(() => expect(mockBulkImport).toHaveBeenCalled());
+      expect(mockBulkImport.mock.calls[0]?.[0].employees[0].programNo).toBeNull();
+    });
+
+    it('parçalardan gelen oluşturulan yerleşke ve birimler raporda birlikte gösterilir', async () => {
+      const header = ['tc', 'ad soyad', 'yerleşke', 'birim', 'işe giriş', 'iban'];
+      const rows = Array.from({ length: 201 }, (_, i) =>
+        [String(10000000000 + i), 'Ali Veli', 'Merkez', 'Kantin', '2024-01-01', 'TR120001001700000123456789']);
+      mockReadXlsxFile.mockResolvedValue([header, ...rows]);
+      mockBulkImport
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            successCount: 200,
+            failures: [],
+            createdLocations: [{ name: 'KUZEY KAMPÜSÜ', programNo: 'KK-0' }],
+            createdUnits: [{ locationName: 'KUZEY KAMPÜSÜ', name: 'KANTİN' }],
+          },
+        })
+        .mockResolvedValueOnce({
+          success: true,
+          data: {
+            successCount: 1,
+            failures: [],
+            createdLocations: [{ name: 'GÜNEY KAMPÜSÜ', programNo: '54321' }],
+            createdUnits: [],
+          },
+        });
+
+      await startImport();
+
+      await waitFor(() => expect(screen.getByText('Oluşturulan Yerleşke ve Birimler')).toBeInTheDocument());
+      expect(mockBulkImport).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('Program No: KK-0')).toBeInTheDocument();
+      expect(screen.getByText('Program No: 54321')).toBeInTheDocument();
+      expect(screen.getByText('KANTİN')).toBeInTheDocument();
+    });
+
+    it('yeni yerleşke veya birim yoksa oluşturulanlar bölümü gösterilmez', async () => {
+      validWorkbook();
+
+      await startImport();
+
+      await waitFor(() => expect(screen.getByText('İçe Aktarma Tamamlandı')).toBeInTheDocument());
+      expect(screen.queryByText('Oluşturulan Yerleşke ve Birimler')).not.toBeInTheDocument();
+    });
   });
 });

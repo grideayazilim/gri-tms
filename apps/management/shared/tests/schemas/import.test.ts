@@ -158,6 +158,28 @@ describe('bulkImportEmployeesSchema', () => {
   })
 })
 
+describe('bulkImportEmployeeSchema — programNo', () => {
+  const base = { tcNo: '12345678901', fullName: 'Ahmet Yılmaz', locationName: 'Merkez' }
+
+  it('programNo opsiyoneldir, null kabul edilir', () => {
+    expect(bulkImportEmployeeSchema.safeParse(base).success).toBe(true)
+    expect(bulkImportEmployeeSchema.safeParse({ ...base, programNo: null }).success).toBe(true)
+  })
+
+  it('programNo kırpılır', () => {
+    const result = bulkImportEmployeeSchema.safeParse({ ...base, programNo: '  PRG-01 ' })
+    expect(result.success && result.data.programNo).toBe('PRG-01')
+  })
+
+  it('50 karakterden uzun programNo reddedilir', () => {
+    const result = bulkImportEmployeeSchema.safeParse({ ...base, programNo: 'X'.repeat(51) })
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.errors[0]?.message).toBe('Program numarası en fazla 50 karakter olabilir')
+    }
+  })
+})
+
 /* Zarf şeması yalnızca dizi sınırlarını (1-500 satır) kontrol eder. Satır
    doğrulaması controller'da satır bazlı yapılır ve hatalı satır rapora yazılır;
    böylece tek geçersiz satır tüm dosyayı reddettirmez. */

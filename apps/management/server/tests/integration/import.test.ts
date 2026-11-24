@@ -13,8 +13,9 @@ import {
   createUnit,
   createSettings,
 } from '../helpers/testDb.js'
+import { eq } from 'drizzle-orm'
 import { db } from '../../src/config/database.js'
-import { employees } from '../../database/schema.js'
+import { auditLogs, employees, locations, units } from '../../database/schema.js'
 
 describe('Import API', () => {
   beforeEach(async () => {
@@ -250,21 +251,23 @@ describe('Toplu import satır izolasyonu', () => {
     const location = await createLocation({ name: 'MERKEZ' })
     await createUnit(location.id, { name: 'BIRIM A' })
 
+    const row = {
+      tcNo: '44444444444',
+      fullName: 'AHMET YILMAZ',
+      locationName: 'MERKEZ',
+      unitName: 'BIRIM A',
+      ibanNo: 'TR' + '1'.repeat(24),
+      startDate: '2026-02-01',
+    }
+    await request(app).post('/api/import/bulk-employees').set('Cookie', admin.cookie).send({ employees: [row] })
+
     const res = await request(app)
       .post('/api/import/bulk-employees')
       .set('Cookie', admin.cookie)
-      .send({
-        employees: [{
-          tcNo: '44444444444',
-          fullName: 'AHMET YILMAZ',
-          locationName: 'OLMAYAN YERLESKE',
-          unitName: 'BIRIM A',
-          ibanNo: 'TR' + '1'.repeat(24),
-          startDate: '2026-02-01',
-        }],
-      })
+      .send({ employees: [row] })
 
     expect(res.status).toBe(200)
+    expect(res.body.data.failures[0].error).toBe('Bu TC No zaten sistemde kayıtlı')
     const raw = JSON.stringify(res.body)
     expect(raw).not.toContain('constraint')
     expect(raw).not.toContain('violates')
@@ -310,5 +313,200 @@ describe('Toplu import satır izolasyonu', () => {
       .send({ employees: employeesPayload })
 
     expect(res.status).toBe(400)
+  })
+})
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Yerleşke / birim otomatik oluşturma
+   Ad ve Program No birlikte tek bir yerleşkeyi göstermeli; yoksa oluşturulur.
+   ───────────────────────────────────────────────────────────────────────── */
+describe('Toplu import yerleşke ve birim oluşturma', () => {
+  beforeEach(async () => {
+    await cleanDb()
+  })
+
+  let tcCounter = 0
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    tcNo: String(60000000000 + tcCounter++),
+    fullName: 'AHMET YILMAZ',
+    locationName: 'MERKEZ',
+    unitName: 'BIRIM A',
+    ibanNo: 'TR' + '1'.repeat(24),
+    startDate: '2026-02-01',
+    ...overrides,
+  })
+
+  const importRows = async (cookie: string, rows: Record<string, unknown>[]) =>
+    request(app).post('/api/import/bulk-employees').set('Cookie', cookie).send({ employees: rows })
+
+  const locationsNamed = (name: string) => db.select().from(locations).where(eq(locations.name, name))
+
+  it('olmayan yerleşke ve birim oluşturulur, Program No üretilir', async () => {
+    const admin = await createAdminUser()
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'KUZEY KAMPÜSÜ', unitName: 'KANTİN' })])
+
+    expect(res.status).toBe(200)
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.createdLocations).toEqual([{ name: 'KUZEY KAMPÜSÜ', programNo: 'KK-0' }])
+    expect(res.body.data.createdUnits).toEqual([{ locationName: 'KUZEY KAMPÜSÜ', name: 'KANTİN' }])
+
+    const [location] = await locationsNamed('KUZEY KAMPÜSÜ')
+    expect(location?.programNo).toBe('KK-0')
+    const [unit] = await db.select().from(units)
+    expect(unit).toMatchObject({ locationId: location?.id, name: 'KANTİN' })
+    const [employee] = await db.select().from(employees)
+    expect(employee?.unitId).toBe(unit?.id)
+  })
+
+  it("Excel'deki Program No ile yerleşke oluşturulur", async () => {
+    const admin = await createAdminUser()
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'GÜNEY KAMPÜSÜ', programNo: '54321' })])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.createdLocations).toEqual([{ name: 'GÜNEY KAMPÜSÜ', programNo: '54321' }])
+  })
+
+  it('üretilen Program No doluysa sonek artar', async () => {
+    const admin = await createAdminUser()
+    await createLocation({ name: 'BAŞKA YERLEŞKE', programNo: 'KK-0' })
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'KUZEY KAMPÜSÜ' })])
+
+    expect(res.body.data.createdLocations).toEqual([{ name: 'KUZEY KAMPÜSÜ', programNo: 'KK-1' }])
+  })
+
+  it('aynı yeni yerleşke birden fazla satırda tek kez oluşturulur', async () => {
+    const admin = await createAdminUser()
+
+    const res = await importRows(admin.cookie, [
+      row({ locationName: 'KUZEY KAMPÜSÜ', unitName: 'KANTİN' }),
+      row({ locationName: 'kuzey kampüsü', unitName: 'KANTIN' }),
+      row({ locationName: 'KUZEY KAMPÜSÜ', unitName: 'SKS' }),
+    ])
+
+    expect(res.body.data.successCount).toBe(3)
+    expect(res.body.data.createdLocations).toHaveLength(1)
+    expect(res.body.data.createdUnits).toHaveLength(2)
+    expect(await locationsNamed('KUZEY KAMPÜSÜ')).toHaveLength(1)
+  })
+
+  it('yerleşke varsa yalnızca eksik birim oluşturulur', async () => {
+    const admin = await createAdminUser()
+    const location = await createLocation({ name: 'MERKEZ' })
+
+    const res = await importRows(admin.cookie, [row({ unitName: 'YENİ BİRİM' })])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.createdLocations).toEqual([])
+    expect(res.body.data.createdUnits).toEqual([{ locationName: 'MERKEZ', name: 'YENİ BİRİM' }])
+    expect(await db.select().from(units).where(eq(units.locationId, location.id))).toHaveLength(1)
+  })
+
+  it('Türkçe karakter farkı olan ad mevcut yerleşke ve birimle eşleşir', async () => {
+    const admin = await createAdminUser()
+    const location = await createLocation({ name: 'ETLİK' })
+    await createUnit(location.id, { name: 'KANTİN' })
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'ETLIK', unitName: 'KANTIN' })])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.createdLocations).toEqual([])
+    expect(res.body.data.createdUnits).toEqual([])
+    expect(await db.select().from(locations)).toHaveLength(1)
+  })
+
+  it('geri alınan satırın oluşturduğu yerleşke sonraki satırda yeniden oluşturulur', async () => {
+    const admin = await createAdminUser()
+    const location = await createLocation({ name: 'MERKEZ' })
+    await createUnit(location.id, { name: 'BIRIM A' })
+    const existing = row()
+    await importRows(admin.cookie, [existing])
+
+    const res = await importRows(admin.cookie, [
+      row({ tcNo: existing.tcNo, locationName: 'YENİ YERLEŞKE' }),
+      row({ locationName: 'YENİ YERLEŞKE' }),
+    ])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.failures).toHaveLength(1)
+    expect(res.body.data.failures[0].row).toBe(2)
+    expect(res.body.data.createdLocations).toEqual([{ name: 'YENİ YERLEŞKE', programNo: 'YY-0' }])
+    expect(await locationsNamed('YENİ YERLEŞKE')).toHaveLength(1)
+
+    const creationLogs = await db.select().from(auditLogs).where(eq(auditLogs.action, 'LOCATION_CREATE'))
+    expect(creationLogs).toHaveLength(1)
+  })
+
+  it('Program No başka adlı yerleşkeye aitse satır reddedilir', async () => {
+    const admin = await createAdminUser()
+    await createLocation({ name: 'ETLİK', programNo: '12345' })
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'ETLİK YERLEŞKESİ', programNo: '12345' })])
+
+    expect(res.body.data.successCount).toBe(0)
+    expect(res.body.data.failures[0].error).toBe(
+      "'12345' program numarası 'ETLİK' yerleşkesine ait, Excel'de 'ETLİK YERLEŞKESİ' yazıyor",
+    )
+    expect(await db.select().from(locations)).toHaveLength(1)
+  })
+
+  it('ad kayıtlı ama Program No farklıysa satır reddedilir', async () => {
+    const admin = await createAdminUser()
+    await createLocation({ name: 'ETLİK', programNo: '111' })
+
+    const res = await importRows(admin.cookie, [row({ locationName: 'ETLİK', programNo: '222' })])
+
+    expect(res.body.data.successCount).toBe(0)
+    expect(res.body.data.failures[0].error).toBe(
+      "'ETLİK' yerleşkesi sistemde '111' program numarasıyla kayıtlı, Excel'de '222' yazıyor",
+    )
+  })
+
+  it('aynı adlı yerleşkeler Program No ile ayırt edilir, Program No yoksa satır reddedilir', async () => {
+    const admin = await createAdminUser()
+    await createLocation({ name: 'MERKEZ', programNo: 'A-1' })
+    const target = await createLocation({ name: 'MERKEZ', programNo: 'A-2' })
+
+    const res = await importRows(admin.cookie, [
+      row(),
+      row({ programNo: 'A-2' }),
+    ])
+
+    expect(res.body.data.successCount).toBe(1)
+    expect(res.body.data.failures[0]).toMatchObject({
+      row: 2,
+      error: "'MERKEZ' adında birden fazla yerleşke var; ayırt etmek için Program No sütununu doldurun",
+    })
+    expect(res.body.data.createdUnits).toEqual([{ locationName: 'MERKEZ', name: 'BIRIM A' }])
+    const [unit] = await db.select().from(units)
+    expect(unit?.locationId).toBe(target.id)
+  })
+
+  it('birim adı boşsa satır reddedilir', async () => {
+    const admin = await createAdminUser()
+
+    const res = await importRows(admin.cookie, [row({ unitName: null })])
+
+    expect(res.body.data.successCount).toBe(0)
+    expect(res.body.data.failures[0].error).toBe('Birim adı zorunludur')
+    expect(await db.select().from(locations)).toHaveLength(0)
+  })
+
+  it('oluşturulan yerleşke ve birim için audit kaydı yazılır', async () => {
+    const admin = await createAdminUser()
+
+    await importRows(admin.cookie, [row({ locationName: 'KUZEY KAMPÜSÜ', unitName: 'KANTİN' })])
+
+    const logs = await db.select().from(auditLogs)
+    const actions = logs.map((log) => log.action)
+    expect(actions).toEqual(expect.arrayContaining(['LOCATION_CREATE', 'UNIT_CREATE', 'BULK_EMPLOYEE_IMPORT']))
+
+    const bulkLog = logs.find((log) => log.action === 'BULK_EMPLOYEE_IMPORT')
+    expect(bulkLog?.metadata).toMatchObject({
+      createdLocations: [{ name: 'KUZEY KAMPÜSÜ', programNo: 'KK-0' }],
+      createdUnits: [{ locationName: 'KUZEY KAMPÜSÜ', name: 'KANTİN' }],
+    })
   })
 })

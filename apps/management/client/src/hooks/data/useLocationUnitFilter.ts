@@ -4,7 +4,7 @@
    Yerleşke değiştiğinde birimleri otomatik yükler,
    yerleşke temizlendiğinde birim filtresini sıfırlar.
    ======================================================================== */
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
 import { useLocationsAndUnits } from './useLocationsAndUnits';
 
@@ -18,6 +18,7 @@ interface FilterOption {
 interface UseLocationUnitFilterReturn {
   locationOptions: FilterOption[];
   unitOptions: FilterOption[];
+  refreshOptions: () => Promise<void>;
 }
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
@@ -54,5 +55,11 @@ export function useLocationUnitFilter(
     [apiUnits],
   );
 
-  return { locationOptions, unitOptions };
+  // Seçili birim filtresini sıfırlamadan listeleri yeniler (ör. içe aktarım yeni yerleşke açtığında)
+  const refreshOptions = useCallback(async () => {
+    await fetchLocations();
+    if (locationIdFilter) await fetchUnitsByLocation(locationIdFilter);
+  }, [fetchLocations, fetchUnitsByLocation, locationIdFilter]);
+
+  return { locationOptions, unitOptions, refreshOptions };
 }

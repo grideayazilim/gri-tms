@@ -40,6 +40,9 @@ const DEMO_UNITS = [
   { name: 'TEKNİK SERVİS', suffix: 'teknik' },
 ];
 
+// e2e/playwright.config.ts içindeki tarayıcı projeleriyle aynı olmalı
+const E2E_BROWSER_PROJECTS = ['chromium', 'firefox', 'webkit'] as const;
+
 // ─── Türkiye Resmi Tatiller (2025–2026) ──────────────────────────────────────
 
 const TURKISH_HOLIDAYS = new Set<string>([
@@ -295,15 +298,18 @@ const runDemoSeed = async () => {
       UPDATE app.users SET must_change_password = false WHERE username = 'admin';
     `);
 
-    /* Zorunlu şifre değişimi akışını E2E'de test edebilmek için özel kullanıcı.
-       Kullanıcı adı ve şifresi aynı: ilk_giris / ilk_giris */
-    const firstLoginHash = await bcrypt.hash('ilk_giris', 10);
-    await db.execute(sql`
-      INSERT INTO app.users (username, password_hash, role, status, must_change_password)
-      VALUES ('ilk_giris', ${firstLoginHash}, 'ADMIN', 'ACTIVE', true)
-      ON CONFLICT (username) DO UPDATE
-      SET password_hash = ${firstLoginHash}, must_change_password = true, token_version = app.users.token_version + 1;
-    `);
+    /* Zorunlu şifre değişimi akışı E2E'de her tarayıcı projesi için ayrı kullanıcıyla
+       test edilir (ilk_giris_chromium vb.); kullanıcı adı ve şifresi aynıdır. */
+    for (const project of E2E_BROWSER_PROJECTS) {
+      const username = `ilk_giris_${project}`;
+      const firstLoginHash = await bcrypt.hash(username, 10);
+      await db.execute(sql`
+        INSERT INTO app.users (username, password_hash, role, status, must_change_password)
+        VALUES (${username}, ${firstLoginHash}, 'ADMIN', 'ACTIVE', true)
+        ON CONFLICT (username) DO UPDATE
+        SET password_hash = ${firstLoginHash}, must_change_password = true, token_version = app.users.token_version + 1;
+      `);
+    }
 
     const createdUnitIds = createdUnits.map(u => u.id);
 

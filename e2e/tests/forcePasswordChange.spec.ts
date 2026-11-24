@@ -5,7 +5,7 @@
  */
 import { test, expect } from '../fixtures/coverage';
 import { LoginPage } from '../pages/LoginPage';
-import { FIRST_LOGIN_USER } from '../fixtures/test-data';
+import { firstLoginUser } from '../fixtures/test-data';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -14,11 +14,15 @@ test.describe.configure({ mode: 'serial' });
 
 const modal = '[role="dialog"]';
 
+// Her tarayıcı projesi kendi kullanıcısıyla çalışır; projeler paralel koştuğu için ortak kullanıcı tükenir
+const currentUser = () => firstLoginUser(test.info().project.name);
+
 test.describe('Zorunlu ilk şifre değişimi', () => {
   test('1 — Giriş sonrası kapatılamayan şifre değiştirme modalı çıkar', async ({ page }) => {
+    const user = currentUser();
     const loginPage = new LoginPage(page);
     await loginPage.goto();
-    await loginPage.login(FIRST_LOGIN_USER.username, FIRST_LOGIN_USER.password);
+    await loginPage.login(user.username, user.password);
 
     const dialog = page.locator(modal);
     await expect(dialog).toBeVisible();
@@ -38,9 +42,10 @@ test.describe('Zorunlu ilk şifre değişimi', () => {
   });
 
   test('2 — Kısa veya eşleşmeyen şifre kabul edilmez', async ({ page }) => {
+    const user = currentUser();
     const loginPage = new LoginPage(page);
     await loginPage.goto();
-    await loginPage.login(FIRST_LOGIN_USER.username, FIRST_LOGIN_USER.password);
+    await loginPage.login(user.username, user.password);
 
     const submit = page.getByRole('button', { name: 'Şifreyi Değiştir' });
     await expect(submit).toBeDisabled();
@@ -52,19 +57,20 @@ test.describe('Zorunlu ilk şifre değişimi', () => {
     await expect(submit).toBeDisabled();
 
     // Eşleşmeyen şifre
-    await page.getByLabel('Yeni şifre', { exact: true }).fill(FIRST_LOGIN_USER.newPassword);
+    await page.getByLabel('Yeni şifre', { exact: true }).fill(user.newPassword);
     await page.getByLabel('Yeni şifre (tekrar)').fill('Baska-Sifre-2026');
     await expect(page.getByText('Şifreler eşleşmiyor')).toBeVisible();
     await expect(submit).toBeDisabled();
   });
 
   test('3 — Geçerli şifre ile modal kapanır ve uygulama açılır', async ({ page }) => {
+    const user = currentUser();
     const loginPage = new LoginPage(page);
     await loginPage.goto();
-    await loginPage.login(FIRST_LOGIN_USER.username, FIRST_LOGIN_USER.password);
+    await loginPage.login(user.username, user.password);
 
-    await page.getByLabel('Yeni şifre', { exact: true }).fill(FIRST_LOGIN_USER.newPassword);
-    await page.getByLabel('Yeni şifre (tekrar)').fill(FIRST_LOGIN_USER.newPassword);
+    await page.getByLabel('Yeni şifre', { exact: true }).fill(user.newPassword);
+    await page.getByLabel('Yeni şifre (tekrar)').fill(user.newPassword);
     await page.getByRole('button', { name: 'Şifreyi Değiştir' }).click();
 
     await expect(page.locator(modal)).toBeHidden({ timeout: 10_000 });
@@ -72,9 +78,10 @@ test.describe('Zorunlu ilk şifre değişimi', () => {
   });
 
   test('4 — Değişimden sonra eski şifre çalışmaz', async ({ page }) => {
+    const user = currentUser();
     const loginPage = new LoginPage(page);
     await loginPage.goto();
-    await loginPage.login(FIRST_LOGIN_USER.username, FIRST_LOGIN_USER.password);
+    await loginPage.login(user.username, user.password);
 
     // Eski şifre reddedilmeli: modal açılmamalı, hata görünmeli
     await expect(page.locator(modal)).toBeHidden();

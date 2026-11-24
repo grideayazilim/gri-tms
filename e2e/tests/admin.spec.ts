@@ -8,7 +8,7 @@ import { test, expect } from '../fixtures/coverage';
 import { UsersPage } from '../pages/UsersPage';
 import { LoginPage } from '../pages/LoginPage';
 import { DashboardPage } from '../pages/DashboardPage';
-import { RESPONSIBLE_USER, URLS } from '../fixtures/test-data';
+import { RESPONSIBLE_USER, URLS, editableUser } from '../fixtures/test-data';
 
 test.describe('Admin ve Yetki Kontrolleri', () => {
   test.describe('Kullanıcı yönetimi (Admin)', () => {
@@ -52,29 +52,28 @@ test.describe('Admin ve Yetki Kontrolleri', () => {
       }
     });
 
-    test('10c — Admin mevcut bir kullanıcıyı düzenleyebilmeli', async ({ page }) => {
+    test('10c — Admin mevcut bir kullanıcıyı düzenleyebilmeli', async ({ page }, testInfo) => {
       const usersPage = new UsersPage(page);
+      const username = editableUser(testInfo.project.name);
 
       // Kullanıcılar sayfasına git
       await usersPage.goto();
       await usersPage.waitForTable();
 
-      // İkinci satırdaki "Düzenle" butonuna tıkla (admin'i bozmamak için)
-      const secondRow = usersPage.tableRows.nth(1);
-      await secondRow.locator('.edit-btn').click();
+      // Seed'deki sabit birim sorumlusunu bul (admin'i ve giriş testlerinin kullanıcılarını bozmamak için)
+      await usersPage.search(username);
+      const userRow = await usersPage.findUser(username);
+      await userRow.locator('.edit-btn').click();
 
       // Modalın açıldığını doğrula
       const modalTitle = page.locator('.modal__title, h3').filter({ hasText: 'Kullanıcıyı Düzenle' });
       await expect(modalTitle).toBeVisible();
 
-      // Rolü değiştir (isDirty olması için mevcut rolün tersini seçelim)
-      const roleSelect = page.locator('#role');
-      const currentRole = await roleSelect.inputValue();
-      const newRole = currentRole === 'ADMIN' ? 'RESPONSIBLE' : 'ADMIN';
-      await roleSelect.selectOption(newRole);
-      
-      // Veya Geçerlilik Tarihi dolduralım
-      await page.locator('input[type="date"]').fill('2027-01-01');
+      // Mevcut tarihten farklı bir değer seçilir ki form kirlensin ve "Güncelle" aktifleşsin
+      const expiryInput = page.locator('#expiryDate');
+      await expect(expiryInput).toBeEnabled();
+      const newExpiry = (await expiryInput.inputValue()) === '2027-06-30' ? '2027-07-31' : '2027-06-30';
+      await expiryInput.fill(newExpiry);
 
       // Güncelle butonuna tıkla
       await page.locator('button', { hasText: 'Güncelle' }).click();
@@ -82,6 +81,10 @@ test.describe('Admin ve Yetki Kontrolleri', () => {
       // Başarı mesajını bekle
       await expect(page.locator('.toast--success')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('.modal-overlay')).not.toBeVisible();
+
+      // Değişiklik gerçekten kaydedilmiş olmalı: modal yeniden açıldığında yeni tarih gelir
+      await userRow.locator('.edit-btn').click();
+      await expect(expiryInput).toHaveValue(newExpiry);
     });
   });
 

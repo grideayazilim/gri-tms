@@ -7,7 +7,7 @@
 /**
  * Admin kullanıcı bilgileri (seeder.ts ile oluşturulur).
  * Gerçek kurulumda ilk girişte şifre değişimi zorunlu; demo seed'i bu bayrağı
- * temizler, zorunlu akış FIRST_LOGIN_USER ile test edilir.
+ * temizler, zorunlu akış firstLoginUser() kullanıcılarıyla test edilir.
  */
 export const ADMIN_USER = {
   username: 'admin',
@@ -16,13 +16,33 @@ export const ADMIN_USER = {
 
 /**
  * Zorunlu ilk şifre değişimi akışını test etmek için özel kullanıcı.
- * seeder-demo.ts tarafından `must_change_password = true` ile oluşturulur.
+ * seeder-demo.ts her tarayıcı projesi için `ilk_giris_<proje>` kullanıcısını
+ * `must_change_password = true` ile oluşturur; paralel projeler aynı kullanıcıyı tüketmez.
+ * Şifre = kullanıcı adı
  */
-export const FIRST_LOGIN_USER = {
-  username: 'ilk_giris',
-  password: 'ilk_giris',
-  newPassword: 'Guclu-Sifre-2026',
+export function firstLoginUser(projectName: string) {
+  const username = `ilk_giris_${projectName}`;
+  return { username, password: username, newPassword: 'Guclu-Sifre-2026' } as const;
+}
+
+/** Kayıt testlerinde kullanılan şifre — şifre politikasına uyar (en az 10 karakter, yalnız rakam değil) */
+export const SIGNUP_PASSWORD = 'Kayit-Sifre-2026';
+
+/**
+ * Kullanıcı düzenleme testinde tarayıcı projesi başına düzenlenen birim sorumlusu
+ * (seeder-demo.ts ile oluşturulur). Paralel projeler aynı kaydı değiştirmez.
+ */
+const EDITABLE_USERNAMES = {
+  chromium: 'guney_kutuphane',
+  firefox: 'bati_kutuphane',
+  webkit: 'dogu_kutuphane',
 } as const;
+
+export function editableUser(projectName: string): string {
+  const username = EDITABLE_USERNAMES[projectName as keyof typeof EDITABLE_USERNAMES];
+  if (!username) throw new Error(`Düzenlenecek kullanıcı tanımlı değil: ${projectName}`);
+  return username;
+}
 
 /**
  * Birim Sorumlusu bilgileri (seeder-demo.ts ile oluşturulur)

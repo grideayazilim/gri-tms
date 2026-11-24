@@ -1,5 +1,6 @@
 import { test, expect } from '../fixtures/coverage';
 import { LoginPage } from '../pages/LoginPage';
+import { SIGNUP_PASSWORD } from '../fixtures/test-data';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -23,7 +24,7 @@ test.describe('Kayıt Ol Akışı', () => {
     // Kullanıcı adı ve şifre gir
     const testUsername = `testadmin_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     await page.locator('#username').fill(testUsername);
-    await page.locator('#password').fill('12345678');
+    await page.locator('#password').fill(SIGNUP_PASSWORD);
 
     // Kayıt ol butonuna tıkla
     await page.locator('button[type="submit"]', { hasText: 'Hesap Oluştur' }).click();
@@ -68,7 +69,7 @@ test.describe('Kayıt Ol Akışı', () => {
     // Kullanıcı adı ve şifre gir
     const testUsername = `testresp_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     await page.locator('#username').fill(testUsername);
-    await page.locator('#password').fill('12345678');
+    await page.locator('#password').fill(SIGNUP_PASSWORD);
 
     // Kayıt ol butonuna tıkla
     await page.locator('button[type="submit"]', { hasText: 'Hesap Oluştur' }).click();

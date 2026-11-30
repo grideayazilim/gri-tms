@@ -16,6 +16,8 @@ import {
   periods,
   settings,
   announcements,
+  timesheets,
+  timesheetDays,
 } from '../../database/schema.js'
 
 /* ─── Veritabanı Temizleme ─────────────────────────────────────────── */
@@ -183,6 +185,50 @@ export async function createEmployee(unitId: string, overrides: { tcNo?: string;
 
   if (!emp) throw new Error('Personel oluşturulamadı')
   return { id: emp.id, unitId, tcNo, firstName, lastName, phoneNo: emp.phoneNo }
+}
+
+/* Büyük yerleşke testleri için (ör. 1500 çalışan) toplu kayıt. TC'ler
+   sıralı ve benzersizdir; çalışan i'nin TC'si 70000000000 + offset + i. */
+export async function createEmployeesBulk(
+  unitId: string,
+  count: number,
+  opts: { offset?: number; namePrefix?: string } = {},
+): Promise<{ id: string; tcNo: string; firstName: string; lastName: string }[]> {
+  const offset = opts.offset ?? 0
+  const prefix = opts.namePrefix ?? 'KİŞİ'
+  const rows = Array.from({ length: count }, (_, i) => ({
+    unitId,
+    tcNo: String(70000000000 + offset + i),
+    firstName: `${prefix}${String(offset + i).padStart(5, '0')}`,
+    lastName: 'TEST',
+    startDate: '2024-01-01',
+    isActive: true,
+    ibanNo: `TR${String(offset + i).padStart(24, '0')}`,
+  }))
+  const created: { id: string; tcNo: string; firstName: string; lastName: string }[] = []
+  for (let i = 0; i < rows.length; i += 500) {
+    const inserted = await db.insert(employees).values(rows.slice(i, i + 500)).returning()
+    for (const e of inserted) created.push({ id: e.id, tcNo: e.tcNo ?? '', firstName: e.firstName, lastName: e.lastName })
+  }
+  return created
+}
+
+/** Verilen çalışanlara aynı günlük işaretleri toplu yazar. */
+export async function createTimesheetsBulk(
+  periodId: string,
+  unitId: string,
+  employeeIds: string[],
+  days: { day: string; markerCode: string }[],
+): Promise<void> {
+  for (let i = 0; i < employeeIds.length; i += 500) {
+    const inserted = await db.insert(timesheets)
+      .values(employeeIds.slice(i, i + 500).map((employeeId) => ({ employeeId, periodId, unitId })))
+      .returning()
+    const dayRows = inserted.flatMap((ts) => days.map((d) => ({ timesheetId: ts.id, day: d.day, markerCode: d.markerCode })))
+    for (let j = 0; j < dayRows.length; j += 2000) {
+      await db.insert(timesheetDays).values(dayRows.slice(j, j + 2000))
+    }
+  }
 }
 
 /* ─── Dönem Yardımcıları ───────────────────────────────────────────── */

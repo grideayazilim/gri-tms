@@ -4,6 +4,9 @@ import './App.css';
 
 const API_URL = process.env.NODE_ENV === 'production' ? '/bot-api' : '';
 
+// /api/results ucunun tek seferde döndürdüğü en fazla kayıt (sunucuda da 200)
+const RESULTS_PAGE_SIZE = 200;
+
 /* Token yenileme ucu yönetim uygulamasında; bot arayüzü onunla aynı origin'de
    sunulduğu için göreli yol yeterli. */
 const REFRESH_URL = process.env.NODE_ENV === 'production'
@@ -183,18 +186,41 @@ function App() {
     };
   }, []);
 
-  // Sonuç listesini ayrı uçtan çek — çalışırken periyodik, bitince bir kez
+  /* Sonuç listesini ayrı uçtan çek — çalışırken periyodik, bitince bir kez.
+     Uç en fazla 200 kayıt döndürüyor; eskiden yalnızca ilk 200 kişi
+     gösteriliyordu ve Başarılı/Hatalı sayıları da bu 200'den hesaplanıyordu.
+     Artık elde olanın arkasından yalnızca yeni sonuçlar çekiliyor: 1500 kişilik
+     bir işte bile her yoklamada genellikle tek istek gider (hız sınırı 15 dk'da
+     300 istek). Yeni bir iş başlarsa runId değişir ve liste sıfırlanır. */
+  const resultsRef = useRef({ runId: null, items: [] });
   useEffect(() => {
     let cancelled = false;
 
     const fetchResults = async () => {
       if (!stats.resultCount) {
+        resultsRef.current = { runId: null, items: [] };
         setTcResults([]);
         return;
       }
       try {
-        const res = await axios.get(`${API_URL}/api/results`, { params: { limit: 200 } });
-        if (!cancelled && res.data?.success) setTcResults(res.data.data.items || []);
+        let { runId, items } = resultsRef.current;
+        // Üst sınır yalnızca sonsuz döngüye karşı: 100 × 200 = 20.000 kayıt
+        for (let page = 0; page < 100; page++) {
+          const res = await axios.get(`${API_URL}/api/results`, {
+            params: { offset: items.length, limit: RESULTS_PAGE_SIZE },
+          });
+          if (cancelled || !res.data?.success) return;
+          const { runId: serverRunId, total, items: pageItems = [] } = res.data.data;
+          if (serverRunId !== runId || total < items.length) {
+            runId = serverRunId;
+            items = [];
+            continue;
+          }
+          items = items.concat(pageItems);
+          if (pageItems.length === 0 || items.length >= total) break;
+        }
+        resultsRef.current = { runId, items };
+        setTcResults(items);
       } catch {
         // Sessizce geç — sonuç listesi kritik değil
       }

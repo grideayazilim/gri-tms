@@ -285,6 +285,9 @@ app.get('/api/results', (req, res) => {
   res.json({
     success: true,
     data: {
+      // İşin kimliği: istemci sonuçları parça parça (yalnızca yenileri) çeker;
+      // yeni bir iş başladığında elindeki listeyi bununla anlayıp sıfırlar.
+      runId: processState.startTime,
       total: processState.tcResults.length,
       items: processState.tcResults.slice(offset, offset + limit),
     },
@@ -437,8 +440,9 @@ const RELOGIN_INTERVAL_MS = 10 * 60 * 1000; // 10 dakika
    sınırsız bekleyen bir adım `isRunning` bayrağını kalıcı olarak kilitler.
 
    Sahadaki hız kişi başına ~75 saniye: 300 kişilik bir yerleşke 6 saati aşıyor,
-   1000 kişi 20 saatin üzerine çıkıyor. Bu yüzden genel sınır ve relogin süresi
-   .env'den ayarlanabilir — İŞKUR yavaşladığında yeniden build gerekmesin. */
+   1000 kişi 20 saatin, 1500 kişi 31 saatin üzerine çıkıyor (yoğun saatte ~50).
+   Bu yüzden genel sınır ve relogin süresi .env'den ayarlanabilir — İŞKUR
+   yavaşladığında yeniden build gerekmesin. */
 function envMinutes(name, fallbackMinutes) {
   const raw = Number(process.env[name]);
   if (raw === 0) return Infinity;        // 0 = sınır yok (eski davranış)
@@ -464,7 +468,7 @@ function formatDuration(ms) {
   return `${Math.floor(m / 60)} sa ${m % 60} dk`;
 }
 
-const MAX_RUN_MS = envMinutes('BOT_MAX_RUN_MINUTES', 24 * 60);       // işin tamamı
+const MAX_RUN_MS = envMinutes('BOT_MAX_RUN_MINUTES', 72 * 60);       // işin tamamı
 const RELOGIN_TIMEOUT_MS = envMinutes('BOT_RELOGIN_TIMEOUT_MINUTES', 5);
 const PERSON_TIMEOUT_MS = envMinutes('BOT_PERSON_TIMEOUT_MINUTES', 20);
 const WATCHDOG_INTERVAL_MS = 60 * 1000;

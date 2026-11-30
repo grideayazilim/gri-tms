@@ -1,6 +1,6 @@
 /* ========================================================================
    EXPORT SERVICE (DIŞA AKTARIM SERVİSİ)
-   Puantaj verilerini Maaş, Liste veya Bot formatında Excel olarak indirir.
+   Puantaj verilerini Maaş veya Bot formatında Excel olarak indirir.
    ======================================================================== */
 import type { ExportParams } from '@timesheet/shared';
 
@@ -36,11 +36,10 @@ async function fetchBlob(url: string, params: Record<string, unknown>): Promise<
 
 // ─── Tipler ───────────────────────────────────────────────────────────────────
 
-type ExportType = 'timesheet' | 'simple' | 'bot';
+type ExportType = 'timesheet' | 'bot';
 
 const EXPORT_CONFIG: Record<ExportType, { endpoint: string; suffix: string }> = {
   timesheet: { endpoint: '/export/timesheet', suffix: 'MAAŞLAR.xlsm' },
-  simple:    { endpoint: '/export/simple',    suffix: 'LİSTE.xlsm' },
   bot:       { endpoint: '/export/bot',       suffix: 'BOT GİRDİSİ.xlsx' },
 };
 
@@ -62,5 +61,4 @@ export async function downloadExcel(type: ExportType, params: ExportParams): Pro
 // ─── Backward-compat wrapper'lar ──────────────────────────────────────────────
 
 export const downloadTimesheetExcel = (params: ExportParams) => downloadExcel('timesheet', params);
-export const downloadSimpleExcel    = (params: ExportParams) => downloadExcel('simple',    params);
 export const downloadBotExcel       = (params: ExportParams) => downloadExcel('bot',       params);

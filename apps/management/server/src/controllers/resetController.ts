@@ -11,9 +11,9 @@ import { createAuditLog, buildActor } from '../utils/auditLogger.js';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE, USER_ROLE } from '@timesheet/shared';
 import type { SystemResetType } from '@timesheet/shared';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
-import { badRequest } from '../utils/AppError.js';
+import { AppError, badRequest } from '../utils/AppError.js';
 import { generateTimesheetExcel } from '../utils/excelHandler.js';
-import { fetchExportData } from './exportController.js';
+import { fetchExportData, mapEmployee } from './exportController.js';
 import { regeneratePeriodsForRange } from '../utils/periodGenerator.js';
 import { settingsRepo } from '../repositories/settingsRepo.js';
 import { importRepo } from '../repositories/importRepo.js';
@@ -182,25 +182,18 @@ async function buildBackupZip(): Promise<Buffer> {
 
   /* Workbook'lar sırayla üretilir. 96 dönem × yerleşke kombinasyonunu Promise.all
      ile aynı anda üretmek 512 MB'lık container limitinde OOM riski ve havuz
-     baskısı yaratır; sıralı üretim yavaş ama güvenlidir. */
+     baskısı yaratır; sıralı üretim yavaş ama güvenlidir. generateTimesheetExcel
+     export uçlarıyla aynı eşzamanlılık kuyruğunu kullanır. */
   for (const period of activePeriods.rows) {
     for (const location of activeLocations) {
-      {
-        const data = await fetchExportData(db, location.id, period.year, period.month);
-        if (!data) continue;
+      const data = await fetchExportData(db, location.id, period.year, period.month);
+      if (!data) continue;
 
-        const buffer = await generateTimesheetExcel({
-          employees: data.employees.map((e) => ({
-            id: e.id,
-            tcNo: e.tcNo,
-            firstName: e.firstName,
-            lastName: e.lastName,
-            ibanNo: e.ibanNo,
-            unitId: e.unitId,
-            unitName: e.unitName,
-            startDate: e.startDate,
-            endDate: e.endDate,
-          })),
+      const monthName = TURKISH_MONTHS[period.month - 1] ?? String(period.month);
+      let buffer: Buffer;
+      try {
+        buffer = await generateTimesheetExcel({
+          employees: data.employees.map(mapEmployee),
           daysMap: Object.fromEntries(data.daysMap.entries()),
           dailyWage: data.dailyWage,
           year: period.year,
@@ -210,11 +203,18 @@ async function buildBackupZip(): Promise<Buffer> {
           periodStartDate: data.programStartDate,
           periodEndDate: data.programEndDate,
         });
-
-        const monthName = TURKISH_MONTHS[period.month - 1] ?? String(period.month);
-        const filename = `${data.location.name} - ${period.year} ${monthName} MAAŞLAR.xlsm`;
-        zip.file(filename, buffer);
+      } catch (err) {
+        // Yedek eksik alınmasın: hangi dosyada durduğu söylenerek tamamı iptal edilir
+        const reason = err instanceof Error ? err.message : String(err);
+        const status = err instanceof AppError ? err.status : 500;
+        throw new AppError(
+          `Yedek alınamadı: "${data.location.name}" yerleşkesi ${period.year} ${monthName} dönemi `
+          + `maaş tablosu üretilemedi. ${reason}`,
+          status,
+        );
       }
+
+      zip.file(`${data.location.name} - ${period.year} ${monthName} MAAŞLAR.xlsm`, buffer);
     }
   }
 

@@ -21,7 +21,10 @@ import {
   createPeriod,
   createSettings,
   createResponsibleUser,
+  createEmployeesBulk,
 } from '../helpers/testDb.js'
+import JSZip from 'jszip'
+import XlsxPopulate from 'xlsx-populate'
 import { db } from '../../src/config/database.js'
 import { RESET_TRUNCATE_TABLES } from '../../src/controllers/resetController.js'
 import { sql } from 'drizzle-orm'
@@ -183,6 +186,52 @@ describe('Yedek indirme ucu', () => {
     // Yedek almak veri silmemeli
     expect(await db.select().from(employees)).toHaveLength(1)
   })
+
+  /* Sıfırlama öncesi yedek, her yerleşke/dönem için maaş tablosu üretir.
+     Eski 390 sınırında tek bir büyük yerleşke yüzünden yedeğin tamamı
+     alınamıyordu (yerleşkeler tek yerleşkede toplanınca ~1500 kişi oldu). */
+  it('1500 çalışanlı yerleşke ile yedek alınır, dosyada herkes var', async () => {
+    const admin = await createAdminUser()
+    const location = await createLocation({ name: 'MERKEZ' })
+    const unit = await createUnit(location.id)
+    await createEmployeesBulk(unit.id, 1500)
+    await createPeriod(2026, 3)
+
+    const res = await request(app)
+      .get('/api/settings/backup')
+      .set('Cookie', admin.cookie)
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = []
+        r.on('data', (c: Buffer) => chunks.push(c))
+        r.on('end', () => cb(null, Buffer.concat(chunks)))
+      })
+
+    expect(res.status).toBe(200)
+    const zip = await JSZip.loadAsync(res.body as Buffer)
+    const names = Object.keys(zip.files)
+    expect(names).toEqual(['MERKEZ - 2026 MART MAAŞLAR.xlsm'])
+    const wb = await XlsxPopulate.fromDataAsync(await zip.file(names[0]!)!.async('nodebuffer'))
+    expect(wb.sheet('İşçi Bilgileri')!.cell('A1501').value()).toBe(1500)
+  }, 120_000)
+
+  it('üretilemeyen bir yerleşke varsa yedek eksik verilmez; hangi yerleşke olduğu söylenir', async () => {
+    const admin = await createAdminUser()
+    const small = await createLocation({ name: 'KÜÇÜK' })
+    await createEmployee((await createUnit(small.id)).id)
+    const big = await createLocation({ name: 'MERKEZ' })
+    await createEmployeesBulk((await createUnit(big.id)).id, 3001)
+    await createPeriod(2026, 3)
+
+    const res = await request(app)
+      .get('/api/settings/backup')
+      .set('Cookie', admin.cookie)
+
+    expect(res.status).toBe(400)
+    expect(res.body.message).toContain('Yedek alınamadı')
+    expect(res.body.message).toContain('MERKEZ')
+    expect(res.body.message).toContain('3001')
+  }, 120_000)
 
   it('yedeklenecek veri yoksa 400 döner (sessizce boş dosya vermez)', async () => {
     const admin = await createAdminUser()

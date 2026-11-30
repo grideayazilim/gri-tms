@@ -262,10 +262,6 @@ export const handlers = [
     new HttpResponse(new Blob(['excel'], { type: 'application/octet-stream' })),
   ),
 
-  http.get('*/api/export/simple', () =>
-    new HttpResponse(new Blob(['excel'], { type: 'application/octet-stream' })),
-  ),
-
   http.get('*/api/export/bot', () =>
     new HttpResponse(new Blob(['excel'], { type: 'application/octet-stream' })),
   ),

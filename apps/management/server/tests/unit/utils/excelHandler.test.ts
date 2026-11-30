@@ -1,167 +1,62 @@
-import { vi, describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
+import ExcelJS from 'exceljs'
 
-const {
-  mockOutputAsync,
-  mockSheetCell,
-  mockSheet,
-  mockWorkbookXlsx,
-  mockAddRow,
-  MockWorkbook,
-  MockXlsxPopulate,
-  mockExistsSync,
-} = vi.hoisted(() => {
-  const mockOutputAsync = vi.fn().mockResolvedValue(Buffer.from('mock-timesheet'))
-  const mockCellFn = vi.fn().mockReturnThis()
-  const mockCell = { value: mockCellFn, style: vi.fn().mockReturnThis(), formula: vi.fn().mockReturnThis() }
-  const mockSheetCell = vi.fn(() => mockCell)
-  const mockSheet = {
-    cell: mockSheetCell,
-    row: vi.fn(() => ({ cell: vi.fn(() => mockCell), hidden: vi.fn().mockReturnThis() })),
-    range: vi.fn(() => ({ address: vi.fn().mockReturnValue('A1:C1') })),
-  }
-  const mockXlsxWorkbook = {
-    sheet: vi.fn(() => mockSheet),
-    outputAsync: mockOutputAsync,
-    scopedDefinedName: vi.fn().mockReturnThis(),
-  }
-  const MockXlsxPopulate = { fromFileAsync: vi.fn().mockResolvedValue(mockXlsxWorkbook) }
+import { generateBotExcel } from '../../../src/utils/excelHandler.js'
+import type { BotExcelOptions, ExcelEmployee } from '../../../src/utils/excelHandler.js'
+import { dateOf, makeEmployees, MONTH, YEAR } from '../../helpers/excelFixtures.js'
 
-  const mockWriteBuffer = vi.fn().mockResolvedValue(Buffer.from('mock-bot-excel'))
-  const mockCell2 = { fill: undefined, border: undefined, alignment: undefined }
-  const mockEachCell = vi.fn((cb?: (c: typeof mockCell2) => void) => { if (cb) cb(mockCell2) })
-  const mockRowGetCell = vi.fn(() => ({ alignment: undefined }))
-  const mockAddRow = vi.fn().mockReturnValue({ font: undefined, eachCell: mockEachCell, getCell: mockRowGetCell })
-  const mockGetColumn = vi.fn(() => ({ width: 0 }))
-  const mockWorksheet = { addRow: mockAddRow, getColumn: mockGetColumn, views: [] }
-  const mockWorkbookXlsx = { xlsx: { writeBuffer: mockWriteBuffer } }
-  const mockWbInstance = { addWorksheet: vi.fn(() => mockWorksheet), ...mockWorkbookXlsx }
-  function MockWorkbook(this: unknown) { return mockWbInstance }
+/* Bot girdisi şablonsuz üretilir ve İŞKUR botu tarafından okunur
+   (apps/bot/server/excelParser.js: 1. satır başlık, sonra IBAN | TC | AD SOYAD
+   | gün1..günN, geldi = 1). Maaş tablosunun testleri tests/unit/utils/excel/. */
 
-  const mockExistsSync = vi.fn().mockReturnValue(true)
-
-  return {
-    mockOutputAsync, mockSheetCell, mockSheet,
-    mockWorkbookXlsx, mockAddRow, MockWorkbook,
-    MockXlsxPopulate, mockExistsSync,
-  }
-})
-
-vi.mock('xlsx-populate', () => ({ default: MockXlsxPopulate }))
-
-vi.mock('exceljs', () => ({ default: { Workbook: MockWorkbook } }))
-
-vi.mock('fs', () => ({
-  default: { existsSync: mockExistsSync },
-  existsSync: mockExistsSync,
-}))
-
-import { generateTimesheetExcel, generateBotExcel } from '../../../src/utils/excelHandler.js'
-import { AppError } from '../../../src/utils/AppError.js'
-import type { ExcelEmployee, TimesheetExcelOptions } from '../../../src/utils/excelHandler.js'
-
-beforeEach(() => {
-  vi.clearAllMocks()
-  mockOutputAsync.mockResolvedValue(Buffer.from('mock-timesheet'))
-  mockExistsSync.mockReturnValue(true)
-  mockSheet.sheet = vi.fn(() => mockSheet)
-  mockAddRow.mockReturnValue({
-    font: undefined,
-    eachCell: vi.fn((cb?: (c: Record<string, unknown>) => void) => { if (cb) cb({ fill: undefined, border: undefined, alignment: undefined }) }),
-    getCell: vi.fn(() => ({ alignment: undefined })),
+async function read(buffer: Buffer): Promise<unknown[][]> {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buffer)
+  const ws = wb.worksheets[0]!
+  const rows: unknown[][] = []
+  ws.eachRow((row) => {
+    const values = row.values as unknown[]
+    rows.push(values.slice(1))
   })
-})
-
-const sampleEmployee: ExcelEmployee = {
-  id: 'emp-1',
-  tcNo: '12345678901',
-  firstName: 'Ahmet',
-  lastName: 'Yılmaz',
+  return rows
 }
 
-const timesheetOpts: TimesheetExcelOptions = {
-  employees: [sampleEmployee],
-  daysMap: { 'emp-1': { '2024-01-15': 'X' } },
-  dailyWage: 500,
-  year: 2024,
-  month: 1,
-  locationName: 'Merkez',
+function options(employees: ExcelEmployee[], daysMap: BotExcelOptions['daysMap'] = {}): BotExcelOptions {
+  return { employees, daysMap, year: YEAR, month: MONTH, locationName: 'MERKEZ' }
 }
-
-describe('generateTimesheetExcel', () => {
-  it('Buffer döner', async () => {
-    const result = await generateTimesheetExcel(timesheetOpts)
-    expect(result).toBeInstanceOf(Buffer)
-  })
-
-  it('workbook outputAsync çağrılır', async () => {
-    await generateTimesheetExcel(timesheetOpts)
-    expect(mockOutputAsync).toHaveBeenCalledOnce()
-  })
-
-  it('şablon bulunamazsa AppError (501) fırlatır', async () => {
-    mockExistsSync.mockReturnValue(false)
-    await expect(generateTimesheetExcel(timesheetOpts)).rejects.toThrow(AppError)
-  })
-
-  it('şablon yokken fırlatılan AppError 501 status içerir', async () => {
-    mockExistsSync.mockReturnValue(false)
-    try {
-      await generateTimesheetExcel(timesheetOpts)
-      expect.fail('hata fırlatılmalıydı')
-    } catch (err) {
-      expect((err as AppError).status).toBe(501)
-    }
-  })
-
-  it('boş employees dizisi ile çalışır', async () => {
-    await expect(generateTimesheetExcel({ ...timesheetOpts, employees: [] })).resolves.toBeInstanceOf(Buffer)
-  })
-
-  it('xlsx-populate fromFileAsync çağrılır', async () => {
-    await generateTimesheetExcel(timesheetOpts)
-    expect(MockXlsxPopulate.fromFileAsync).toHaveBeenCalledOnce()
-  })
-})
 
 describe('generateBotExcel', () => {
-  const botOpts = {
-    employees: [sampleEmployee],
-    daysMap: { 'emp-1': { '2024-01-15': 'X' as const } },
-    year: 2024,
-    month: 1,
-    locationName: 'Merkez',
-  }
-
-  it('Buffer döner', async () => {
-    const result = await generateBotExcel(botOpts)
-    expect(result).toBeInstanceOf(Buffer)
+  it('başlık: IBAN, TC KİMLİK NO, ADI SOYADI ve ayın günleri', async () => {
+    const [header] = await read(await generateBotExcel(options([])))
+    expect(header).toEqual(['IBAN', 'TC KİMLİK NO', 'ADI SOYADI', ...Array.from({ length: 31 }, (_, i) => i + 1)])
   })
 
-  it('xlsx writeBuffer çağrılır', async () => {
-    await generateBotExcel(botOpts)
-    expect(mockWorkbookXlsx.xlsx.writeBuffer).toHaveBeenCalledOnce()
+  it('çalışan yoksa yalnızca başlık satırı olur', async () => {
+    expect(await read(await generateBotExcel(options([])))).toHaveLength(1)
   })
 
-  it('başlık satırı eklenir (IBAN, TC KİMLİK NO, ADI SOYADI)', async () => {
-    await generateBotExcel(botOpts)
-    const firstCall = mockAddRow.mock.calls[0][0] as string[]
-    expect(firstCall).toContain('IBAN')
-    expect(firstCall).toContain('TC KİMLİK NO')
-    expect(firstCall).toContain('ADI SOYADI')
+  it('geldi, izinli ve raporlu günler 1; diğerleri 0', async () => {
+    const emp: ExcelEmployee = { id: 'e1', tcNo: '12345678901', firstName: 'Ahmet', lastName: 'Yılmaz', ibanNo: 'TR00' }
+    const daysMap = { e1: { [dateOf(1)]: 'X', [dateOf(2)]: 'İ', [dateOf(3)]: 'R', [dateOf(4)]: 'DT', [dateOf(5)]: 'RT' } } as BotExcelOptions['daysMap']
+    const [, row] = await read(await generateBotExcel(options([emp], daysMap)))
+    expect(row!.slice(0, 3)).toEqual(['TR00', '12345678901', 'AHMET YILMAZ'])
+    expect(row!.slice(3, 8)).toEqual([1, 1, 1, 0, 0])
+    expect(row!.slice(8).every((v) => v === 0)).toBe(true)
   })
 
-  it('her çalışan için bir satır eklenir', async () => {
+  it('çalışanlar Türkçe alfabeye göre sıralanır', async () => {
     const employees: ExcelEmployee[] = [
-      { id: 'e1', tcNo: '11111111111', firstName: 'Ahmet', lastName: 'Demir' },
-      { id: 'e2', tcNo: '22222222222', firstName: 'Zeynep', lastName: 'Akar' },
+      { id: 'a', tcNo: '1', firstName: 'Zeynep', lastName: 'A' },
+      { id: 'b', tcNo: '2', firstName: 'Çağrı', lastName: 'B' },
+      { id: 'c', tcNo: '3', firstName: 'Cem', lastName: 'C' },
     ]
-    await generateBotExcel({ ...botOpts, employees, daysMap: {} })
-    // başlık + 2 çalışan = 3 satır
-    expect(mockAddRow).toHaveBeenCalledTimes(3)
+    const rows = await read(await generateBotExcel(options(employees)))
+    expect(rows.slice(1).map((r) => r[2])).toEqual(['CEM C', 'ÇAĞRI B', 'ZEYNEP A'])
   })
 
-  it('boş employees ile sadece başlık satırı eklenir', async () => {
-    await generateBotExcel({ ...botOpts, employees: [] })
-    expect(mockAddRow).toHaveBeenCalledTimes(1)
+  it('1500 çalışan için 1500 satır üretir (bot okuyucusunun 5000 satır sınırının altında)', async () => {
+    const rows = await read(await generateBotExcel(options(makeEmployees(1500))))
+    expect(rows).toHaveLength(1501)
+    expect(new Set(rows.slice(1).map((r) => r[2])).size).toBe(1500)
   })
 })

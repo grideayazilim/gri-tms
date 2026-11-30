@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../vitest.setup';
-import { downloadExcel, downloadTimesheetExcel, downloadSimpleExcel, downloadBotExcel } from './exportService';
+import { downloadExcel, downloadTimesheetExcel, downloadBotExcel } from './exportService';
 
 /*
   exportService unit testleri — MSW ile gerçek HTTP istekleri test edilir.
@@ -113,24 +113,6 @@ describe('exportService', () => {
     });
   });
 
-  // ─── downloadExcel — simple ────────────────────────────────────────────────
-
-  describe('downloadExcel — simple', () => {
-    it('GET /export/simple endpoint\'ine istek atmalı', async () => {
-      let requestReceived = false;
-
-      server.use(
-        http.get('*/api/export/simple', () => {
-          requestReceived = true;
-          return new HttpResponse(new Blob(['data'], { type: 'application/octet-stream' }));
-        }),
-      );
-
-      await downloadExcel('simple', mockParams);
-      expect(requestReceived).toBe(true);
-    });
-  });
-
   // ─── downloadExcel — bot ───────────────────────────────────────────────────
 
   describe('downloadExcel — bot', () => {
@@ -163,23 +145,6 @@ describe('exportService', () => {
       );
 
       await downloadTimesheetExcel(mockParams);
-      expect(requestReceived).toBe(true);
-      expect(clickSpy).toHaveBeenCalled();
-    });
-  });
-
-  describe('downloadSimpleExcel', () => {
-    it('/export/simple endpoint\'ine istek atmalı', async () => {
-      let requestReceived = false;
-
-      server.use(
-        http.get('*/api/export/simple', () => {
-          requestReceived = true;
-          return new HttpResponse(new Blob(['data'], { type: 'application/octet-stream' }));
-        }),
-      );
-
-      await downloadSimpleExcel(mockParams);
       expect(requestReceived).toBe(true);
       expect(clickSpy).toHaveBeenCalled();
     });

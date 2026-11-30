@@ -15,11 +15,6 @@ import { asyncHandler } from '../middlewares/asyncHandler.js';
 import { notFound } from '../utils/AppError.js';
 import { importRepo } from '../repositories/importRepo.js';
 import type { DbExecutor } from '../types/db.js';
-import { createSemaphore } from '../utils/semaphore.js';
-
-/* Excel üretimi tek event loop'u saniyelerce bloke ediyor. Aynı anda en
-   fazla 2 üretim; fazlası kuyrukta bekler, sunucu yanıt vermeye devam eder. */
-const excelSemaphore = createSemaphore(2);
 
 export async function fetchExportData(tx: DbExecutor, locationId: string, year: number, month: number) {
   const location = await importRepo.getLocation(tx, locationId);
@@ -53,8 +48,14 @@ export async function fetchExportData(tx: DbExecutor, locationId: string, year: 
   };
 }
 
-function sendExcelResponse(res: Response, buffer: Buffer | ArrayBuffer, filename: string) {
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+const CONTENT_TYPE = {
+  // Maaş tablosu şablonu makro içerir (.xlsm); .xlsx türüyle gönderilmemeli
+  xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+} as const;
+
+function sendExcelResponse(res: Response, buffer: Buffer | ArrayBuffer, filename: string, contentType: string) {
+  res.setHeader('Content-Type', contentType);
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
   const buf = buffer instanceof ArrayBuffer ? Buffer.from(new Uint8Array(buffer)) : buffer;
   res.send(buf);
@@ -82,7 +83,7 @@ async function fireExportAuditLog(req: Request, params: { exportType: string; lo
   }
 }
 
-function mapEmployee(e: { id: string; tcNo: string | null; firstName: string; lastName: string; ibanNo: string | null; unitId: string; unitName: string; startDate: string; endDate: string | null }) {
+export function mapEmployee(e: { id: string; tcNo: string | null; firstName: string; lastName: string; ibanNo: string | null; unitId: string; unitName: string; startDate: string; endDate: string | null }) {
   return {
     id: e.id,
     tcNo: e.tcNo,
@@ -106,7 +107,8 @@ export const exportTimesheet = asyncHandler(async (req: Request, res: Response) 
   const data = await withDrizzleTransaction((tx) => fetchExportData(tx, locationId, year, month));
   if (!data) throw notFound('Yerleşke bulunamadı');
 
-  const buffer = await excelSemaphore(() => generateTimesheetExcel({
+  // Eşzamanlılık sınırı generateTimesheetExcel'in içinde (yedek alma da aynı kuyruğu kullanır)
+  const buffer = await generateTimesheetExcel({
     employees: data.employees.map(mapEmployee),
     daysMap: Object.fromEntries(data.daysMap.entries()),
     dailyWage: data.dailyWage,
@@ -116,10 +118,10 @@ export const exportTimesheet = asyncHandler(async (req: Request, res: Response) 
     programNo: data.location.programNo,
     periodStartDate: data.programStartDate,
     periodEndDate: data.programEndDate,
-  }));
+  });
 
   const filename = `${data.location.name.toLocaleUpperCase('tr-TR')} - ${periodLabel(year, month)} MAAŞLAR.xlsm`;
-  sendExcelResponse(res, buffer, filename);
+  sendExcelResponse(res, buffer, filename, CONTENT_TYPE.xlsm);
 
   await fireExportAuditLog(req, { exportType: 'timesheet', locationName: data.location.name, year, month, locationId });
 });
@@ -134,16 +136,16 @@ export const exportBot = asyncHandler(async (req: Request, res: Response) => {
   const data = await withDrizzleTransaction((tx) => fetchExportData(tx, locationId, year, month));
   if (!data) throw notFound('Yerleşke bulunamadı');
 
-  const buffer = await excelSemaphore(() => generateBotExcel({
+  const buffer = await generateBotExcel({
     employees: data.employees.map(mapEmployee),
     daysMap: Object.fromEntries(data.daysMap.entries()),
     year,
     month,
     locationName: data.location.name,
-  }));
+  });
 
   const filename = `${data.location.name.toLocaleUpperCase('tr-TR')} - ${periodLabel(year, month)} BOT GİRDİSİ.xlsx`;
-  sendExcelResponse(res, buffer, filename);
+  sendExcelResponse(res, buffer, filename, CONTENT_TYPE.xlsx);
 
   await fireExportAuditLog(req, { exportType: 'bot', locationName: data.location.name, year, month, locationId });
 });

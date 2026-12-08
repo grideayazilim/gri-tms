@@ -476,6 +476,7 @@ function App() {
                   className="input"
                   type="text"
                   name="username"
+                  autoComplete="off"
                   value={form.username}
                   onChange={handleFormChange}
                   placeholder="Kullanıcı adınız"
@@ -490,6 +491,7 @@ function App() {
                   className="input"
                   type="password"
                   name="password"
+                  autoComplete="new-password"
                   value={form.password}
                   onChange={handleFormChange}
                   placeholder="••••••••••"

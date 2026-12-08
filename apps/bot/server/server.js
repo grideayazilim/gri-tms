@@ -25,6 +25,10 @@ const { requireAdmin } = require('./auth');
 const PROGRESS_DIR = process.env.PROGRESS_DIR || __dirname;
 const PROGRESS_FILE = path.join(PROGRESS_DIR, 'progress.json');
 
+/* İŞKUR login'i başarısız olduğunda sayfanın görüntüsü. Tek dosya, her hatada
+   üzerine yazılır; yalnızca admin oturumuyla indirilebilir. */
+const LOGIN_SCREENSHOT_FILE = path.resolve(PROGRESS_DIR, 'login-hata.png');
+
 try {
   fs.mkdirSync(PROGRESS_DIR, { recursive: true });
 } catch (e) {
@@ -183,9 +187,11 @@ function maskTc(tc) {
   return `${tc.slice(0, 2)}${'*'.repeat(tc.length - 4)}${tc.slice(-2)}`;
 }
 
-function addLog(message, level = 'info') {
+function addLog(message, level = 'info', { screenshot = false } = {}) {
   const timestamp = new Date().toLocaleTimeString('tr-TR');
   const logEntry = { timestamp, message, level };
+  // Arayüz bu satırın yanına login hata görüntüsünün indirme bağlantısını koyar
+  if (screenshot) logEntry.screenshot = true;
   processState.logs.push(logEntry);
   if (processState.logs.length > MAX_LOGS) processState.logs.shift();
 
@@ -301,6 +307,15 @@ app.post('/api/process/force-reset', (req, res) => {
   resetState();
   emitStatsThrottled(true);
   res.json({ success: true, message: 'Bot durumu sıfırlandı' });
+});
+
+/** GET /api/debug/login-screenshot — son başarısız İŞKUR login'inin sayfa görüntüsü */
+app.get('/api/debug/login-screenshot', (req, res) => {
+  if (!fs.existsSync(LOGIN_SCREENSHOT_FILE)) {
+    return res.status(404).json({ success: false, message: 'Kayıtlı ekran görüntüsü yok' });
+  }
+  res.set('Cache-Control', 'no-store');
+  res.sendFile(LOGIN_SCREENSHOT_FILE);
 });
 
 /**
@@ -522,7 +537,7 @@ async function runProcess({ persons, month, year, group, username, password, pro
   let portalClient = null;
   let lastLoginTime = null;
   let attendanceUrl = null;
-  const authClient = new IskurAuthClient((msg) => addLog(msg));
+  const authClient = new IskurAuthClient((msg) => addLog(msg), { screenshotPath: LOGIN_SCREENSHOT_FILE });
 
   // ── Progress: daha önce işlenmiş TC'leri yükle ────────────────
   const savedProgress = loadProgress();
@@ -549,7 +564,7 @@ async function runProcess({ persons, month, year, group, username, password, pro
     const loginResult = await authClient.loginAndOpenCizelge(username, password, programNo);
 
     if (!loginResult.success) {
-      addLog(`❌ Login başarısız: ${loginResult.message}`, 'error');
+      addLog(`❌ Login başarısız: ${loginResult.message}`, 'error', { screenshot: loginResult.screenshot });
       await authClient.close();
       processState.isRunning = false;
       processEvents.emit('stats', getStats());
@@ -640,7 +655,7 @@ async function runProcess({ persons, month, year, group, username, password, pro
           portalClient.attendanceUrl = attendanceUrl;
           addLog(`✅ Yeniden login başarılı (${formatDuration(Date.now() - reloginStart)})`, 'success');
         } else {
-          addLog(`⚠️ Yeniden login başarısız: ${reloginResult.message} - devam ediliyor`, 'warning');
+          addLog(`⚠️ Yeniden login başarısız: ${reloginResult.message} - devam ediliyor`, 'warning', { screenshot: reloginResult.screenshot });
         }
       }
 

@@ -332,6 +332,22 @@ function App() {
     await axios.post(`${API_URL}/api/process/stop`);
   };
 
+  /* Login hatası görüntüsü cookie'li axios isteğiyle alınır (401 yenilemesi
+     de devrede kalsın diye düz <a href> kullanılmıyor), sonra indirilir. */
+  const handleDownloadLoginScreenshot = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/api/debug/login-screenshot`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'login-hata.png';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      alert('Ekran görüntüsü indirilemedi');
+    }
+  };
+
   const handleClearLogs = async () => {
     await axios.post(`${API_URL}/api/logs/clear`);
     setLogs([]);
@@ -579,7 +595,14 @@ function App() {
                       >
                         <span className="log-icon">{style.icon}</span>
                         <span className="log-time">[{log.timestamp}]</span>
-                        <span className="log-msg">{log.message}</span>
+                        <span className="log-msg">
+                          {log.message}
+                          {log.screenshot && (
+                            <button type="button" className="log-link" onClick={handleDownloadLoginScreenshot}>
+                              ekran görüntüsü
+                            </button>
+                          )}
+                        </span>
                       </div>
                     );
                   })}

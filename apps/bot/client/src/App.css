@@ -377,6 +377,21 @@ body {
   word-break: break-word;
 }
 
+.log-link {
+  margin-left: 8px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.log-link:hover { opacity: 1; }
+
 .btn-reset {
   background: transparent;
   color: #64748b;

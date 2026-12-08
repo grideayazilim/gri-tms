@@ -7,6 +7,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# Playwright imajında Chrome yok; bu yüzden bot kırpılmış headless Chromium'a düşüyordu.
+# Chrome'un arm64 sürümü olmadığından o mimaride bu adım atlanır.
+RUN if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+      npx playwright install --with-deps chrome; \
+    else \
+      echo "Chrome atlandı: $(dpkg --print-architecture) mimarisinde Chrome yok"; \
+    fi
+
 
 COPY . .
 

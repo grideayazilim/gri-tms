@@ -11,15 +11,43 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/* Hatanın asıl sebebi Playwright'ın "Call log" kısmında; uzun olabildiği için sınırlanır. */
+const MAX_ERROR_LOG_CHARS = 1500;
+
+function errorText(err) {
+  const msg = String(err?.message || err);
+  return msg.length > MAX_ERROR_LOG_CHARS ? `${msg.slice(0, MAX_ERROR_LOG_CHARS)}…` : msg;
+}
+
 class IskurAuthClient {
-  constructor(logFn = null) {
+  /** screenshotPath: login başarısız olunca sayfa görüntüsünün yazılacağı dosya */
+  constructor(logFn = null, { screenshotPath = null } = {}) {
     this.logFn = logFn || console.log;
+    this.screenshotPath = screenshotPath;
     this.browser = null;
     this.context = null;
     this.page = null;
   }
 
   log(msg) { this.logFn(msg); }
+
+  /**
+   * Login başarısız olduğunda sayfanın o anki görüntüsünü kaydet.
+   * Tarayıcı kapatılmadan ÖNCE çağrılmalı. Hata fırlatmaz.
+   * @returns {Promise<boolean>} görüntü kaydedildiyse true
+   */
+  async saveFailureScreenshot() {
+    if (!this.screenshotPath || !this.page) return false;
+    try {
+      // Sayfa takılı bir postback'te olabilir; görüntü alma da asılı kalmasın
+      await this.page.screenshot({ path: this.screenshotPath, timeout: 15000 });
+      this.log('📸 Hata anındaki sayfa görüntüsü kaydedildi');
+      return true;
+    } catch (err) {
+      this.log(`⚠️ Sayfa görüntüsü alınamadı: ${errorText(err)}`);
+      return false;
+    }
+  }
 
   /**
    * Tarayıcıyı aç ve ana sayfaya git
@@ -89,7 +117,9 @@ class IskurAuthClient {
             this.log(`✅ Giriş butonuna tıklandı`);
             break;
           }
-        } catch {}
+        } catch (err) {
+          this.log(`⚠️ 'Giriş' butonuna tıklanamadı (${sel}): ${errorText(err)}`);
+        }
       }
       if (!girisClicked) return { success: false, message: "'Giriş' butonu bulunamadı" };
 
@@ -162,7 +192,9 @@ class IskurAuthClient {
             this.log('✅ Firma Ara butonuna tıklandı');
             break;
           }
-        } catch {}
+        } catch (err) {
+          this.log(`⚠️ Firma Ara butonuna tıklanamadı (${sel}): ${errorText(err)}`);
+        }
       }
       if (!firmaAraClicked) return { success: false, message: 'Firma Ara butonu bulunamadı' };
 
@@ -267,7 +299,9 @@ class IskurAuthClient {
             this.log('✅ İşveren Giriş butonuna tıklandı');
             break;
           }
-        } catch {}
+        } catch (err) {
+          this.log(`⚠️ İşveren Giriş butonuna tıklanamadı (${sel}): ${errorText(err)}`);
+        }
       }
       if (!loginClicked) return { success: false, message: 'İşveren Giriş butonu bulunamadı' };
 
@@ -452,8 +486,9 @@ class IskurAuthClient {
     this.log('🔄 Otomatik login yapılıyor...');
     const loginResult = await this.loginWithCredentials(username, password);
     if (!loginResult.success) {
+      const screenshot = await this.saveFailureScreenshot(); // close()'dan önce
       await this.close();
-      return { success: false, message: loginResult.message, cookies: {}, attendanceUrl: null, pageHtml: null };
+      return { success: false, message: loginResult.message, cookies: {}, attendanceUrl: null, pageHtml: null, screenshot };
     }
     this.log('✅ Otomatik login başarılı!');
 
@@ -498,7 +533,8 @@ class IskurAuthClient {
       const loginResult = await this.loginWithCredentials(username, password);
       if (!loginResult.success) {
         this.log(`❌ Yeniden login başarısız: ${loginResult.message}`);
-        return { success: false, message: loginResult.message, cookies: {}, attendanceUrl: null };
+        const screenshot = await this.saveFailureScreenshot();
+        return { success: false, message: loginResult.message, cookies: {}, attendanceUrl: null, screenshot };
       }
 
       // Devam Çizelgesi tekrar aç

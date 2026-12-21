@@ -67,12 +67,16 @@ else
 fi
 
 # ── Yedeği doğrula ─────────────────────────────────────────────────────
-# Dosyanın okunabilir bir dump olduğunu pg_restore --list gösterir. Boyut
-# kontrolü yalnızca kesilmiş/boş dosya içindir; sıfırlama sonrası küçük ama
-# geçerli bir yedek normaldir.
+# pg_restore arşivin tamamını (veri blokları dahil) okuyup SQL'e çevirir ve
+# çıktıyı atar; böylece kesilmiş ya da bozuk dosya yakalanır. --list
+# kullanılmaz: yalnızca baştaki içindekiler bölümünü okuyup çıktığı için
+# büyük yedekte gunzip SIGPIPE ile düşer ve pipefail sağlam yedeği "bozuk"
+# sayar. Hata çıktısı gizlenmez ki gerçek bir bozulmanın nedeni loga düşsün.
+# Boyut kontrolü yalnızca kesilmiş/boş dosya içindir; sıfırlama sonrası
+# küçük ama geçerli bir yedek normaldir.
 BYTES=$(wc -c < "$BACKUP_FILE" | tr -d ' ')
 
-if ! gunzip -c "$BACKUP_FILE" | docker exec -i "$CONTAINER" pg_restore --list > /dev/null 2>&1; then
+if ! gunzip -c "$BACKUP_FILE" | docker exec -i "$CONTAINER" pg_restore -f /dev/null; then
   echo "$LOG_PREFIX HATA: Yedek doğrulanamadı — dosya bozuk veya okunamıyor!" >&2
   exit 1
 fi

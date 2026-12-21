@@ -25,6 +25,7 @@ export default defineConfig({
         'src/utils/**',
         'src/middlewares/**',
         '../shared/src/schemas/**',
+        '../shared/src/rules/**',
       ],
       exclude: [
         '**/*.test.ts',

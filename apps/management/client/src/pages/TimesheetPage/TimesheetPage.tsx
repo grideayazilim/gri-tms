@@ -21,11 +21,40 @@ import { useLocationsAndUnits } from "../../hooks/data/useLocationsAndUnits";
 import { useAnnouncements } from "../../hooks/data/useAnnouncements";
 import { useToast } from "../../components/ToastBar/useToast";
 import { getTimesheetFilterConfig } from "./timesheetFilters";
-import { PAID_CODES, type MarkerCode } from "@timesheet/shared";
+import {
+  PAID_CODES,
+  MARKERS,
+  getDayEditability,
+  findWeeklyLimitIncreases,
+  formatWeekRangeLabel,
+  describeWeekUsage,
+  type DayMark,
+  type MarkerCode,
+} from "@timesheet/shared";
 import { DEFAULT_PAGINATION } from "../../constants/pagination";
+import { DAY_LOCK_MESSAGES, ADMIN_OVERRIDE_BANNER_MESSAGE } from "../../constants/timesheet";
 import "../../styles/inputs.scss";
 import "./TimesheetPage.scss";
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// YARDIMCILAR
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Hücreye işaret uygular: aynı işaret varsa siler (toggle), yoksa yazar. */
+const applyMarker = (
+  days: Record<string, MarkerCode>,
+  dateStr: string,
+  markerCode: MarkerCode,
+): Record<string, MarkerCode> => {
+  const next = { ...days };
+  if (next[dateStr] === markerCode) delete next[dateStr];
+  else next[dateStr] = markerCode;
+  return next;
+};
+
+const toDayMarks = (days: Record<string, MarkerCode>): DayMark[] =>
+  Object.entries(days).map(([day, markerCode]) => ({ day, markerCode }));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // COMPONENT
@@ -74,6 +103,7 @@ const TimesheetPage = () => {
     timesheets,
     setTimesheets,
     pagination,
+    ruleContext,
     isLoading,
     isSaving,
     isLocking,
@@ -160,6 +190,11 @@ const TimesheetPage = () => {
   useEffect(() => { isPublicHolidayRef.current = isPublicHoliday; }, [isPublicHoliday]);
   useEffect(() => { getHolidayNameRef.current = getHolidayName; }, [getHolidayName]);
 
+  // Aynı sebeple kural bağlamı da ref'te: her fetch'te yeni nesne gelir ama
+  // tıklama handler'ı ve ona bağlı tüm hücreler yeniden oluşturulmamalı.
+  const ruleContextRef = useRef(ruleContext);
+  useEffect(() => { ruleContextRef.current = ruleContext; }, [ruleContext]);
+
   // Birim sorumlusu için yerleşke/birim filtreleri login olduğu bilgilere sabitlenir.
   // Bu sayede sorumlu kişi başka birimin verisine erişemez.
   useEffect(() => {
@@ -237,10 +272,34 @@ const TimesheetPage = () => {
         return;
       }
 
-      if (row.isLocked) {
+      // Kurallar sunucuyla aynı fonksiyonlardan gelir; sunucu kaydı yine de ayrıca doğrular
+      const rules = ruleContextRef.current;
+      if (!rules) return;
+
+      const editability = getDayEditability({
+        day: dateStr,
+        today: rules.today,
+        isPeriodLocked: row.isLocked,
+        isAdmin: isAdminUser,
+      });
+      if (!editability.editable && editability.reason) {
+        toast({ type: "warning", message: DAY_LOCK_MESSAGES[editability.reason] });
+        return;
+      }
+
+      /* Haftalık sınır anlık kontrolü. Hafta ay sınırını aşabildiği için komşu
+         dönemin ücretli günleri de sayılır (sunucu bunları zaten ücretli
+         olarak seçip gönderir). Kaydedilmemiş değişiklikler de sayıma dahil. */
+      const outsideMarks: DayMark[] = row.outsidePeriodPaidDays.map((day) => ({ day, markerCode: MARKERS.X.code }));
+      const [increase] = findWeeklyLimitIncreases({
+        before: [...outsideMarks, ...toDayMarks(row.timesheet_days)],
+        after: [...outsideMarks, ...toDayMarks(applyMarker(row.timesheet_days, dateStr, markerCode))],
+        maxWeeklyDays: rules.maxWeeklyDays,
+      });
+      if (increase) {
         toast({
           type: "warning",
-          message: "Bu dönem kilitlenmiş, değişiklik yapılamaz.",
+          message: `${row.name} ${formatWeekRangeLabel(increase.weekStart)} haftasında zaten ${increase.beforeDays.length} gün çalışmış (${describeWeekUsage(increase.weekStart, increase.beforeDays)}). Sınır: ${rules.maxWeeklyDays}.`,
         });
         return;
       }
@@ -249,13 +308,7 @@ const TimesheetPage = () => {
         prev.map((r) => {
           if (r.id !== row.id) return r;
 
-          const newDays = { ...r.timesheet_days };
-          // Eğer hücrede zaten aynı işaretçi varsa sil (toggle), yoksa yeni işaretçiyi yaz
-          if (newDays[dateStr] === markerCode) {
-            delete newDays[dateStr];
-          } else {
-            newDays[dateStr] = markerCode;
-          }
+          const newDays = applyMarker(r.timesheet_days, dateStr, markerCode);
 
           // Güncel fiili çalışma gün sayısını anlık hesapla (PAID_CODES üzerinden)
           const workDaysCount = Object.values(newDays).filter((v) =>
@@ -267,7 +320,7 @@ const TimesheetPage = () => {
       );
     },
 
-    [setTimesheets, toast],
+    [setTimesheets, toast, isAdminUser],
   );
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -405,9 +458,10 @@ const TimesheetPage = () => {
     }
   }, [activePeriod, filters.period]);
 
+  const today = ruleContext?.today ?? null;
   const columns = useMemo(
-    () => timesheetColumns(periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday),
-    [periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday],
+    () => timesheetColumns(periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, isAdminUser),
+    [periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, isAdminUser],
   );
 
   const userName = user?.username || "Kullanıcı";
@@ -434,7 +488,9 @@ const TimesheetPage = () => {
     <PageShell
       title={"Puantaj İşaretleme"}
       headerActions={headerActions}
-      isLoading={isLoading}
+      /* isLoading verilmez: PageShell yüklenirken içeriği kaldırır, arama kutusu
+         da kalkıp geri gelince odak ve o arada yazılan harfler kaybolur.
+         Yükleme durumu tablonun içinde gösterilir (diğer liste sayfaları gibi). */
       infoVideos={{
         modalTitle: 'Puantaj Nasıl Kullanılır?',
         byRole: {
@@ -495,6 +551,11 @@ const TimesheetPage = () => {
             />
             <span>{isLocking ? "İşleniyor..." : "Veri Girişini Kilitle"}</span>
           </label>
+          {periodIsLocked && (
+            <span className="ts-lock-row__override-note" role="status">
+              {ADMIN_OVERRIDE_BANNER_MESSAGE}
+            </span>
+          )}
         </div>
       )}
 

@@ -37,10 +37,12 @@ describe('useTimesheets hook', () => {
               employee: { id: 'emp-1', tcNo: '12345678901', firstName: 'Mustafa', lastName: 'Bulut' },
               unit: { id: 'u-1', name: 'IT' },
               location: { id: 'l-1', name: 'Merkez' },
-              period: { isLocked: false }
+              period: { isLocked: false },
+              outsidePeriodPaidDays: ['2026-04-30']
             }
           ],
-          pagination: { total: 1, page: 1, limit: 10 }
+          pagination: { total: 1, page: 1, limit: 10 },
+          context: { today: '2026-05-20', maxWeeklyDays: 3 }
         }
       };
 
@@ -61,6 +63,9 @@ describe('useTimesheets hook', () => {
       expect(result.current.timesheets).toHaveLength(1);
       expect(result.current.timesheets[0]?.name).toBe('Mustafa Bulut');
       expect(result.current.timesheets[0]?.timesheet_days['2026-05-16']).toBe('X');
+      // Komşu dönemin ücretli günleri ve kural bağlamı sayfaya aynen taşınır
+      expect(result.current.timesheets[0]?.outsidePeriodPaidDays).toEqual(['2026-04-30']);
+      expect(result.current.ruleContext).toEqual({ today: '2026-05-20', maxWeeklyDays: 3 });
       
       // TypeScript uyarılarını susturmak için any ile type-cast yapıyoruz
       expect((result.current.pagination as any)?.total).toBe(1);

@@ -118,6 +118,11 @@ test.describe('Puantaj İşlemleri', () => {
     test('6b — Puantaj hücresine veri girilebilmeli ve kaydedilebilmeli', async ({ page }) => {
       // 1. Sadece timesheets verisini mockla (periods ve diğer endpointleri bozma!)
       // Hook response.data.timesheets bekliyor ve TimesheetListItem nested formatını kullanıyor
+      // Bugünden sonraki günler kilitli olduğundan "bugün" ayın son günü verilir;
+      // böylece testin ayın hangi gününde çalıştığından bağımsız olarak tüm günler açık olur
+      const now = new Date();
+      const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      const today = `${monthEnd.getFullYear()}-${String(monthEnd.getMonth() + 1).padStart(2, '0')}-${String(monthEnd.getDate()).padStart(2, '0')}`;
       await page.route(url => url.pathname === '/api/timesheets', async route => {
         if (route.request().method() === 'GET') {
           await route.fulfill({
@@ -145,9 +150,11 @@ test.describe('Puantaj İşlemleri', () => {
                       periodId: 'period-1',
                       days: [], // Boş = henüz işaretleme yok
                     },
+                    outsidePeriodPaidDays: [],
                   },
                 ],
                 pagination: { currentPage: 1, totalPages: 1, totalRecords: 1, limit: 10 },
+                context: { today, maxWeeklyDays: 6 },
               },
             },
           });

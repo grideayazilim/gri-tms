@@ -4,7 +4,6 @@ import {
   parseLocalDate,
   isWeekend,
   formatPeriodLabel,
-  getISOWeekKey,
   eachDayOfInterval,
   startOfMonth,
   endOfMonth,
@@ -108,20 +107,6 @@ describe('formatPeriodLabel', () => {
 
   it('iki haneli ay doğru formatlar', () => {
     expect(formatPeriodLabel(2024, 12)).toBe('2024-12')
-  })
-})
-
-describe('getISOWeekKey', () => {
-  it('Ocak 1 2024 için doğru hafta anahtarı döner', () => {
-    const date = new Date(2024, 0, 1)
-    const key = getISOWeekKey(date)
-    expect(key).toMatch(/^\d{4}-W\d{2}$/)
-  })
-
-  it('yıl geçişinde ISO hafta yılını doğru kullanır (2024-12-30 → W01 2025)', () => {
-    const date = new Date(2024, 11, 30)
-    const key = getISOWeekKey(date)
-    expect(key).toBe('2025-W01')
   })
 })
 

@@ -100,6 +100,9 @@ export interface TimesheetListItem {
     periodId: string;
     days: TimesheetDay[];
   };
+  /** Dönemin ilk ve son haftasında olup dönem dışına düşen ücretli günler.
+   *  Ay geçişindeki haftalık sınırı istemcide anlık kontrol etmek için. */
+  outsidePeriodPaidDays: string[];
 }
 
 export interface PeriodItem {

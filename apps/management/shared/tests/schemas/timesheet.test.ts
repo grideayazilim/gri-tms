@@ -54,6 +54,14 @@ describe('timesheetRowSchema', () => {
     const result = timesheetRowSchema.safeParse({ employeeId: 'emp-1', days: [] })
     expect(result.success).toBe(true)
   })
+
+  it('aynı günün iki kez gönderilmesini reddeder', () => {
+    const result = timesheetRowSchema.safeParse({
+      employeeId: 'emp-1',
+      days: [{ day: '2024-01-15', markerCode: 'X' }, { day: '2024-01-15', markerCode: null }],
+    })
+    expect(result.success).toBe(false)
+  })
 })
 
 describe('timesheetSaveSchema', () => {
@@ -74,6 +82,17 @@ describe('timesheetSaveSchema', () => {
 
   it('boş timesheets dizisi reddeder', () => {
     const result = timesheetSaveSchema.safeParse({ ...validSave, timesheets: [] })
+    expect(result.success).toBe(false)
+  })
+
+  it('aynı çalışanın iki kez gönderilmesini reddeder', () => {
+    const result = timesheetSaveSchema.safeParse({
+      periodId: 'p1',
+      timesheets: [
+        { employeeId: 'emp-1', days: [{ day: '2024-01-15', markerCode: 'X' }] },
+        { employeeId: 'emp-1', days: [{ day: '2024-01-16', markerCode: 'X' }] },
+      ],
+    })
     expect(result.success).toBe(false)
   })
 

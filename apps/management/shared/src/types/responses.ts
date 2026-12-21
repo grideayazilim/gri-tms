@@ -45,9 +45,17 @@ export interface PendingUsersResponse {
 
 // ─── Timesheet ────────────────────────────────────────────────────────────────
 
+/** Puantaj ekranının kuralları uygulayabilmesi için gereken sunucu bilgisi. */
+export interface TimesheetRuleContext {
+  /** Sunucunun (Europe/Istanbul) bugünü — kullanıcının saati yanlış olabilir */
+  today: string;
+  maxWeeklyDays: number;
+}
+
 export interface TimesheetListResponse {
   timesheets: TimesheetListItem[];
   pagination: PaginationMeta;
+  context: TimesheetRuleContext;
 }
 
 // ─── Announcement ─────────────────────────────────────────────────────────────

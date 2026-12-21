@@ -149,8 +149,9 @@ export const handlers = [
     HttpResponse.json({
       success: true,
       data: {
-        rows: [],
+        timesheets: [],
         pagination: { total: 0, page: 1, limit: 10, totalPages: 0 },
+        context: { today: '2024-05-31', maxWeeklyDays: 6 },
       },
     }),
   ),

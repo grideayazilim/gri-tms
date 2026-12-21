@@ -36,7 +36,7 @@
     box-shadow: 0 0 0 2px rgba(72, 128, 255, 0.15);
   }
 
-  // ── Seçilemeyen hücre (kilitli dönem + resmi tatil) — tek kırmızı stil ──
+  // ── Seçilemeyen hücre (kilitli dönem, gelecek gün, resmi tatil) — tek kırmızı stil ──
   &:disabled {
     cursor: not-allowed;
     pointer-events: auto;
@@ -140,6 +140,25 @@
         var(--border-color-strong) 1px,
         transparent 1px,
         transparent 4px);
+  }
+
+  // ── Admin için kilitli dönem — aynı kırmızının saydam hali, tıklanabilir ──
+  // Hafta sonu taramasının üstüne yazılsın diye ondan sonra tanımlı.
+  // Kırmızı "kilitli", yoğunluk "düzenlenebilir mi" demek: admin hücrenin
+  // kilitli olduğunu görür ama koyu kırmızı (hiç dokunulamaz) ile karıştırmaz.
+  // İşaret ve gün numarası normal renginde kalır.
+  &--override {
+    border-color: rgba(239, 68, 68, 0.35);
+    background-image: repeating-linear-gradient(45deg,
+        rgba(239, 68, 68, 0.1) 0px,
+        rgba(239, 68, 68, 0.1) 1px,
+        transparent 1px,
+        transparent 4px);
+
+    &:hover {
+      border-color: rgba(239, 68, 68, 0.6);
+      box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.12);
+    }
   }
 }
 

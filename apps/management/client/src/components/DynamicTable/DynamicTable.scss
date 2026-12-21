@@ -392,6 +392,16 @@
     padding: 2px 4px;
     font-family: var(--font-family-base);
   }
+
+  // Tarihin altındaki açıklama (ör. hücrenin neden kilitli olduğu)
+  &__note {
+    font-size: 0.68rem;
+    font-weight: 500;
+    color: var(--text-muted);
+    white-space: nowrap;
+    padding: 0 4px 2px;
+    font-family: var(--font-family-base);
+  }
 }
 
 @keyframes date-tooltip-in {

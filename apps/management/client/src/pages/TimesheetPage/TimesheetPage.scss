@@ -177,6 +177,18 @@
       cursor: pointer;
     }
   }
+
+  // Admin kilitli dönemdeyken — hücrelerdeki saydam kırmızıyla aynı ton
+  &__override-note {
+    margin-left: var(--space-sm);
+    padding: 2px 8px;
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    border-radius: var(--radius-sm);
+    background-color: rgba(239, 68, 68, 0.06);
+    color: var(--error-color, #ef4444);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
 }
 
 // ─── Sütun orta hizalama (timesheetColumns) ──────────────────────────────────

@@ -8,7 +8,7 @@
    - Denetim kayıtları 18 aydan sonra otomatik silinir.
    - Admin'in elle koyduğu dönem kilidi de gece bakımında otomatik açılır.
    ======================================================================== */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import request from 'supertest'
 import { eq, sql } from 'drizzle-orm'
 
@@ -28,6 +28,7 @@ import { auditLogs, periods, timesheetDays, users } from '../../database/schema.
 import { auditLogRepo } from '../../src/repositories/auditLogRepo.js'
 import { __resetFailedLoginCounters } from '../../src/controllers/authController.js'
 import { runNightlyMaintenance } from '../../src/utils/cronJobs.js'
+import { clock } from '../../src/utils/clock.js'
 
 describe('Eşzamanlı puantaj kaydetme', () => {
   beforeEach(async () => {
@@ -272,7 +273,7 @@ describe('Gece bakımı — admin koruması', () => {
 })
 
 /* Admin kilidiyle otomatik kilit arasında ayrım yok: dönem penceresi
-   (başlangıç → bitiş + 5 gün) içindeyse gece bakımı kilidi kimin koyduğuna
+   (başlangıç → bitiş + 3 gün) içindeyse gece bakımı kilidi kimin koyduğuna
    bakmadan açar. */
 describe('Gece bakımı — dönem kilidi', () => {
   beforeEach(async () => {
@@ -314,5 +315,65 @@ describe('Gece bakımı — dönem kilidi', () => {
 
     const [row] = await db.select().from(periods).where(eq(periods.id, period.id))
     expect(row?.isLocked).toBe(true)
+  })
+})
+
+/* Dönem, bitişinden sonraki 3 gün açık kalır ve 4. gün 00:00'da kilitlenir.
+   Aralık dönemi için: 1, 2, 3 Ocak açık; 4 Ocak kilitli. */
+describe('Gece bakımı — 3 günlük geçiş süresi', () => {
+  beforeEach(async () => {
+    await cleanDb()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  async function decemberPeriod(isLocked: boolean) {
+    return createPeriod(2026, 12, { startDate: '2026-12-01', endDate: '2026-12-31', isLocked })
+  }
+
+  async function isLocked(periodId: string) {
+    const [row] = await db.select().from(periods).where(eq(periods.id, periodId))
+    return row?.isLocked
+  }
+
+  it('bitişten sonraki 3. gün dönem açık kalır', async () => {
+    const period = await decemberPeriod(false)
+    vi.spyOn(clock, 'todayISO').mockReturnValue('2027-01-03')
+
+    await runNightlyMaintenance()
+
+    expect(await isLocked(period.id)).toBe(false)
+  })
+
+  it('bitişten sonraki 4. gün dönem kilitlenir', async () => {
+    const period = await decemberPeriod(false)
+    vi.spyOn(clock, 'todayISO').mockReturnValue('2027-01-04')
+
+    await runNightlyMaintenance()
+
+    expect(await isLocked(period.id)).toBe(true)
+  })
+
+  it('geçiş süresi içindeki kilit gece açılır, sonrası açılmaz', async () => {
+    const period = await decemberPeriod(true)
+
+    vi.spyOn(clock, 'todayISO').mockReturnValue('2027-01-04')
+    await runNightlyMaintenance()
+    expect(await isLocked(period.id)).toBe(true)
+
+    vi.spyOn(clock, 'todayISO').mockReturnValue('2027-01-03')
+    await runNightlyMaintenance()
+    expect(await isLocked(period.id)).toBe(false)
+  })
+
+  it('başlamamış dönem açılmaz', async () => {
+    const period = await decemberPeriod(true)
+    vi.spyOn(clock, 'todayISO').mockReturnValue('2026-11-30')
+
+    await runNightlyMaintenance()
+
+    expect(await isLocked(period.id)).toBe(true)
   })
 })

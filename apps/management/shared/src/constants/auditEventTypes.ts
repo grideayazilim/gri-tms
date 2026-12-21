@@ -29,6 +29,10 @@ export const AUDIT_ACTION = Object.freeze({
   EMPLOYEE_DELETE: 'EMPLOYEE_DELETE',
   // Timesheet & periods
   TIMESHEET_SAVE: 'TIMESHEET_SAVE',
+  // Admin'in dönemi açmadan kilitli döneme yaptığı giriş — ayrı izlenebilsin
+  TIMESHEET_SAVE_LOCKED_PERIOD: 'TIMESHEET_SAVE_LOCKED_PERIOD',
+  // Gelecek gün kuralı öncesinde ileri tarihe girilmiş günlerin tek seferlik temizliği
+  TIMESHEET_FUTURE_PURGE: 'TIMESHEET_FUTURE_PURGE',
   PERIOD_LOCK: 'PERIOD_LOCK',
   PERIOD_UNLOCK: 'PERIOD_UNLOCK',
   PERIOD_AUTO_LOCK: 'PERIOD_AUTO_LOCK',
@@ -111,6 +115,8 @@ export const AUDIT_ACTION_META: Record<AuditAction, { category: AuditCategory; l
   EMPLOYEE_DELETE: { category: 'EMPLOYEE', label: 'Çalışan Silme' },
 
   TIMESHEET_SAVE: { category: 'TIMESHEET', label: 'Puantaj Kaydetme' },
+  TIMESHEET_SAVE_LOCKED_PERIOD: { category: 'TIMESHEET', label: 'Kilitli Döneme Yönetici Girişi' },
+  TIMESHEET_FUTURE_PURGE: { category: 'TIMESHEET', label: 'Gelecek Tarihli Puantaj Silme' },
   PERIOD_LOCK: { category: 'TIMESHEET', label: 'Dönem Kilitleme' },
   PERIOD_UNLOCK: { category: 'TIMESHEET', label: 'Dönem Kilit Açma' },
   PERIOD_AUTO_LOCK: { category: 'TIMESHEET', label: 'Otomatik Dönem Kilitleme' },

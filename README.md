@@ -25,7 +25,8 @@ Uygulamanın arayüzünü, kullanım akışını ve genel işleyişini aşağıd
 ## 📌 TMS ile Çözülen Problemler
 
 * **Merkezi Tek Tablo Yönetimi:** Tüm yetkili personeller (Birim Sorumluları) ve sistem yöneticileri (Admin), puantaj verilerini tek bir veritabanına ekran üzerinden anlık olarak sisteme işler.
-* **5 Günlük Otomatik Kilitleme Mekanizması:** İlgili ay tamamlandıktan sonra, veri giriş tablosu **5. günün sonunda otomatik olarak kilitlenir**. Bu süre sınırlandırması, sorumluların elini çabuk tutmasını sağlayarak sürecin aksamasını kesin olarak önler.
+* **Otomatik Kilitleme:** Ay bittikten sonra veri girişi **3 gün daha açık kalır**, 4. gün otomatik olarak kilitlenir. Bugünden sonraki günlere kimse giriş yapamaz. Admin, kilitli döneme kilidi açmadan giriş yapabilir; bu girişler İşlem Kayıtları'na ayrıca yazılır.
+* **Haftalık Çalışma Sınırı:** Haftalık gün sınırı Pazartesi–Pazar haftasına göre sayılır. Ay geçişindeki haftalarda iki ayın günleri birlikte sayılır.
 * **Akıllı İŞKUR Entegrasyon Botu:** Yerleşkelerdeki öğrencilerin verilerini İŞKUR sistemine elle girmek yerine, sistemden tek tıkla alınan Excel bot çıktısı İŞKUR Otomasyon Botuna yüklenir. Playwright tabanlı bot, İŞKUR portalına otomatik bağlanarak tüm kayıtları hatasız ve hızlıca sisteme girer.
 * **Gelişmiş Rol ve Güvenlik Yetkilendirme (RBAC):** Sorumlular sadece yetkili oldukları birimlerin verilerine erişebilir. Güvenli API katmanı ve veri izolasyonu sayesinde hiçbir kullanıcı yetkisi dışındaki kayıtlara erişemez.
 * **İşlem Geçmişi:** Sistem üzerindeki her veri girişi, düzenleme ve silme işlemi kimlik bilgileriyle kaydedilir ve **İşlem Kayıtları** sayfasından canlı olarak izlenebilir. 

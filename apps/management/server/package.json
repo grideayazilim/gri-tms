@@ -15,6 +15,8 @@
     "db:seed": "tsx database/seeder.ts",
     "db:seed:demo": "tsx database/seeder-demo.ts",
     "db:studio": "drizzle-kit studio",
+    "report:weekly-limit": "tsx src/scripts/weeklyLimitReport.ts",
+    "purge:future-entries": "tsx src/scripts/purgeFutureEntries.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

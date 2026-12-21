@@ -13,6 +13,8 @@ export const timesheetColumns = (
   onDayClick: (row: TimesheetUIRow, dateStr: string, markerCode: MarkerCode) => void,
   originalSnapshot: Map<string, TimesheetUIRow>,
   isPublicHoliday: ((dateStr: string) => boolean) | undefined,
+  today: string | null,
+  isAdmin: boolean,
 ): Column<TimesheetUIRow>[] => [
     { header: "TC No", accessor: "tc", width: "120px" },
     { header: "Ad Soyad", accessor: "name", width: "150px" },
@@ -29,6 +31,8 @@ export const timesheetColumns = (
             onDayClick={onDayClick}
             isPublicHoliday={isPublicHoliday}
             isLocked={row.isLocked}
+            today={today}
+            isAdmin={isAdmin}
           />
         );
       },

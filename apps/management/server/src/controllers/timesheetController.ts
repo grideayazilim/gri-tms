@@ -4,16 +4,51 @@
    ======================================================================== */
 import type { Request, Response } from 'express';
 import { db, withDrizzleTransaction } from '../config/database.js';
-import { getISOWeekKey, parseLocalDate, formatPeriodLabel } from '../utils/dateUtils.js';
+import { formatPeriodLabel } from '../utils/dateUtils.js';
+import { clock } from '../utils/clock.js';
 import { createAuditLog, buildActor, truncateChanges } from '../utils/auditLogger.js';
-import { AUDIT_ACTION, AUDIT_ENTITY_TYPE, PAID_CODES, USER_ROLE, MarkerCode, TimesheetSaveType } from '@timesheet/shared';
+import {
+  AUDIT_ACTION, AUDIT_ENTITY_TYPE, PAID_CODES, USER_ROLE,
+  addDays, getWeekStart, getWeekEnd, getDayEditability, findWeeklyLimitIncreases,
+  formatWeekRangeLabel, describeWeekUsage, DAY_LOCK_REASON,
+} from '@timesheet/shared';
+import type { MarkerCode, TimesheetSaveType, TimesheetRuleContext, DayMark } from '@timesheet/shared';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
 import { badRequest, forbidden, notFound, locked } from '../utils/AppError.js';
 import { buildPagination } from '../utils/pagination.js';
 import { periodRepo } from '../repositories/periodRepo.js';
 import { timesheetRepo } from '../repositories/timesheetRepo.js';
+import type { DayRange } from '../repositories/timesheetRepo.js';
 import { settings } from '../../database/schema.js';
-import type { TimesheetDayInsert } from '../../database/schema.js';
+import type { TimesheetDayInsert, PeriodRow } from '../../database/schema.js';
+import type { DbExecutor } from '../types/db.js';
+
+// ======================== ORTAK YARDIMCILAR ========================
+
+/** Hata mesajlarında listelenecek en fazla öğe; fazlası "ve N … daha" olarak özetlenir. */
+const MESSAGE_LIST_LIMIT = 5;
+
+function summarizeList(items: string[], unit: string): string {
+  const shown = items.slice(0, MESSAGE_LIST_LIMIT).join('; ');
+  const rest = items.length - MESSAGE_LIST_LIMIT;
+  return rest > 0 ? `${shown}; ve ${rest} ${unit} daha` : shown;
+}
+
+/** '2026-12-22' → '22.12.2026' */
+function formatDayTR(day: string): string {
+  const [y, m, d] = day.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+/** Puantaj ekranının ve kaydetmenin ihtiyaç duyduğu sistem ayarları. */
+async function readTimesheetSettings(executor: DbExecutor): Promise<{ dailyWage: number; maxWeeklyDays: number }> {
+  const [row] = await executor
+    .select({ dailyWage: settings.dailyWage, maxWeeklyDays: settings.maxWeeklyDays })
+    .from(settings)
+    .limit(1);
+  // Varsayılanlar şemadaki DEFAULT değerleriyle aynı
+  return { dailyWage: Number(row?.dailyWage ?? 0), maxWeeklyDays: row?.maxWeeklyDays ?? 6 };
+}
 
 // ======================== GET /timesheets ========================
 
@@ -63,6 +98,7 @@ function toTimesheetRow(
   daysMap: Record<string, TimesheetDayEntry[]>,
   period: PeriodSnapshot,
   dailyWage: number,
+  outsidePeriodPaidDays: string[],
 ) {
   const days = row.timesheetId ? (daysMap[row.timesheetId] ?? []) : [];
   const totalWorkDays = days.filter((d) => PAID_CODES.has(d.markerCode)).length;
@@ -74,7 +110,25 @@ function toTimesheetRow(
     period,
     totalWorkDays,
     totalPaidAmount: totalWorkDays * dailyWage,
+    outsidePeriodPaidDays,
   };
+}
+
+/**
+ * Dönemin ilk ve son haftasının dönem dışına taşan kısımları.
+ * Örn. 1–31 Aralık dönemi için 30 Kasım ve 1–3 Ocak (haftalar Pazartesi başlar).
+ */
+function boundaryWeekRanges(period: { startDate: string; endDate: string }): DayRange[] {
+  const ranges: DayRange[] = [];
+  const firstWeekStart = getWeekStart(period.startDate);
+  if (firstWeekStart < period.startDate) {
+    ranges.push({ from: firstWeekStart, to: addDays(period.startDate, -1) });
+  }
+  const lastWeekEnd = getWeekEnd(period.endDate);
+  if (lastWeekEnd > period.endDate) {
+    ranges.push({ from: addDays(period.endDate, 1), to: lastWeekEnd });
+  }
+  return ranges;
 }
 
 export const getTimesheets = asyncHandler(async (req: Request, res: Response) => {
@@ -90,7 +144,11 @@ export const getTimesheets = asyncHandler(async (req: Request, res: Response) =>
     }
   }
 
-  const emptyPage = { success: true, data: { timesheets: [], pagination: buildPagination(pageNum, limitNum, 0) } };
+  const { dailyWage, maxWeeklyDays } = await readTimesheetSettings(db);
+  // İstemci kuralları bu bilgilerle uygular; "bugün" kullanıcının saatinden değil sunucudan gelir
+  const context: TimesheetRuleContext = { today: clock.todayISO(), maxWeeklyDays };
+
+  const emptyPage = { success: true, data: { timesheets: [], pagination: buildPagination(pageNum, limitNum, 0), context } };
 
   const period = await periodRepo.findActive(db, { ...(month ? { month } : {}), ...(year ? { year } : {}) });
   if (!period) { res.json(emptyPage); return; }
@@ -113,33 +171,150 @@ export const getTimesheets = asyncHandler(async (req: Request, res: Response) =>
     ? buildDaysMap(await timesheetRepo.getTimesheetDays(db, timesheetIds))
     : {};
 
-  const settingsResult = await db.select({ dailyWage: settings.dailyWage }).from(settings).limit(1);
-  const dailyWage = Number(settingsResult[0]?.dailyWage ?? 0);
+  // Ay geçişindeki haftalarda komşu dönemin ücretli günleri — istemcideki anlık sınır kontrolü için
+  const outsideDays = await timesheetRepo.getPaidDaysInRanges(
+    db,
+    timesheetData.map((r) => r.employeeId),
+    boundaryWeekRanges(period),
+  );
+  const outsideDaysByEmployee = new Map<string, string[]>();
+  for (const d of outsideDays) {
+    const list = outsideDaysByEmployee.get(d.employeeId);
+    if (list) list.push(d.day);
+    else outsideDaysByEmployee.set(d.employeeId, [d.day]);
+  }
 
   const periodSnapshot: PeriodSnapshot = { id: period.id, year: period.year, month: period.month, startDate: period.startDate, endDate: period.endDate, isLocked: period.isLocked };
-  const timesheets = timesheetData.map((row) => toTimesheetRow(row, daysMap, periodSnapshot, dailyWage));
+  const timesheets = timesheetData.map((row) =>
+    toTimesheetRow(row, daysMap, periodSnapshot, dailyWage, outsideDaysByEmployee.get(row.employeeId) ?? []),
+  );
 
-  res.json({ success: true, data: { timesheets, pagination: buildPagination(pageNum, limitNum, totalRecords) } });
+  res.json({ success: true, data: { timesheets, pagination: buildPagination(pageNum, limitNum, totalRecords), context } });
 });
 
 // ======================== POST /timesheets ========================
 // Gelen request body'deki puantaj girişi tipi
 interface TimesheetEntry {
   employeeId: string;
-  days: { markerCode: MarkerCode; day: string; note?: string }[];
+  days: { markerCode: MarkerCode | null; day: string; note?: string | null | undefined }[];
+}
+
+type EmployeeInfo = { id: string; unitId: string; firstName: string; lastName: string; locationId: string };
+
+/**
+ * Gönderilen her günün yazılabilir olduğunu doğrular:
+ *  - Gün seçili dönemin aralığında olmalı. Aksi halde bir aya ait gün başka
+ *    dönemin puantajına kaydedilebiliyor ve haftalık sayımı bozuyordu.
+ *  - Gün gelecekte olmamalı (admin dahil). Kural ortak paketteki
+ *    getDayEditability'den gelir; istemci hücreleri aynı fonksiyonla kapatır.
+ */
+function assertDaysWritable(entries: TimesheetEntry[], period: PeriodRow, today: string, isAdmin: boolean): void {
+  const outOfRange = new Set<string>();
+  const future = new Set<string>();
+
+  for (const entry of entries) {
+    for (const { day } of entry.days) {
+      if (day < period.startDate || day > period.endDate) {
+        outOfRange.add(day);
+        continue;
+      }
+      const { editable, reason } = getDayEditability({ day, today, isPeriodLocked: period.isLocked, isAdmin });
+      if (!editable && reason === DAY_LOCK_REASON.FUTURE_DAY) future.add(day);
+      // PERIOD_LOCKED + düzenlenemez durum, dönem seviyesindeki kontrolde zaten reddedildi
+    }
+  }
+
+  if (outOfRange.size > 0) {
+    const days = [...outOfRange].sort().map(formatDayTR);
+    throw badRequest(`Seçili dönemin dışındaki günlere giriş yapılamaz: ${summarizeList(days, 'gün')}`);
+  }
+  if (future.size > 0) {
+    const days = [...future].sort().map(formatDayTR);
+    throw badRequest(`Gelecek tarihlere giriş yapılamaz: ${summarizeList(days, 'gün')}`);
+  }
+}
+
+/**
+ * Haftalık çalışma sınırını dönemlerden bağımsız kontrol eder.
+ *
+ * Hafta Pazartesi–Pazar'dır ve ay sınırını aşabilir (ör. 28 Aralık – 3 Ocak).
+ * Bu yüzden çalışanın değişen günlerinin haftalarındaki ücretli günleri tüm
+ * (silinmemiş) dönemlerden okunur. Yalnızca sınırı aşan ve gün sayısını artıran
+ * değişiklik reddedilir; kural ortak paketteki findWeeklyLimitIncreases'tir.
+ * Çalışan satırları çağrıdan önce kilitlenmiş olmalıdır.
+ */
+async function assertWeeklyLimit(
+  tx: DbExecutor,
+  entries: TimesheetEntry[],
+  employeeMap: Map<string, EmployeeInfo>,
+  maxWeeklyDays: number,
+): Promise<void> {
+  const changedDays = entries.flatMap((e) => e.days.map((d) => d.day)).sort();
+  const firstDay = changedDays[0];
+  const lastDay = changedDays[changedDays.length - 1];
+  if (!firstDay || !lastDay) return;
+
+  const storedPaidDays = await timesheetRepo.getPaidDaysInRanges(
+    tx,
+    entries.map((e) => e.employeeId),
+    [{ from: getWeekStart(firstDay), to: getWeekEnd(lastDay) }],
+  );
+
+  /* Gün anahtarlı harita: eski bir hatayla aynı gün iki dönemde kayıtlıysa
+     iki kez sayılmaz. */
+  const storedByEmployee = new Map<string, Map<string, MarkerCode>>();
+  for (const row of storedPaidDays) {
+    let days = storedByEmployee.get(row.employeeId);
+    if (!days) {
+      days = new Map();
+      storedByEmployee.set(row.employeeId, days);
+    }
+    days.set(row.day, row.markerCode);
+  }
+
+  const toMarks = (days: Map<string, MarkerCode>): DayMark[] =>
+    [...days].map(([day, markerCode]) => ({ day, markerCode }));
+
+  const violations: string[] = [];
+  for (const entry of entries) {
+    const before = storedByEmployee.get(entry.employeeId) ?? new Map<string, MarkerCode>();
+    const after = new Map(before);
+    for (const { day, markerCode } of entry.days) {
+      if (markerCode === null) after.delete(day);
+      else after.set(day, markerCode);
+    }
+
+    const increases = findWeeklyLimitIncreases({ before: toMarks(before), after: toMarks(after), maxWeeklyDays });
+    const emp = employeeMap.get(entry.employeeId);
+    const empName = emp ? `${emp.firstName} ${emp.lastName}` : entry.employeeId;
+    for (const inc of increases) {
+      violations.push(
+        `${empName} — ${formatWeekRangeLabel(inc.weekStart)} haftası: ${inc.afterDays.length} gün (${describeWeekUsage(inc.weekStart, inc.afterDays)})`,
+      );
+    }
+  }
+
+  if (violations.length > 0) {
+    throw badRequest(`Haftalık çalışma sınırı (${maxWeeklyDays} gün) aşılıyor: ${summarizeList(violations, 'ihlal')}`);
+  }
 }
 
 /**
  * PUANTAJ GÜNLERİNİ DİFF BAZLI (KAYIT SEVİYESİNDE) KAYDEDER VE GÜNCELLER.
- * 
- * Eşzamanlı veri girişlerinde veri kaybını önlemek için şu mantığı kullanılır:
+ *
+ * Eşzamanlı veri girişlerinde veri kaybını önlemek için şu mantık kullanılır:
  * 1. UI sadece kullanıcının değiştirdiği (eklediği, değiştirdiği veya null yaparak sildiği) günleri yollar.
- * 2. Backend, DB'deki mevcut günleri çeker ve gelen değişikliklerle birleştirerek (merge) haftalık çalışma limitini kontrol eder.
+ * 2. Yazmadan önce sırayla: dönem kilidi (admin aşabilir), dönem aralığı ve gelecek gün,
+ *    çalışan satır kilitleri, dönemlerden bağımsız haftalık sınır.
  * 3. Sadece değişen günler için:
  *    - markerCode değeri null ise veritabanından silinir (deleteSpecificDays).
  *    - markerCode değeri geçerli bir işaretçi ise veritabanına eklenir veya güncellenir (upsertDays).
  */
 export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unknown, TimesheetSaveType>(async (req, res) => {
+  const user = req.user;
+  if (!user) throw forbidden('Yetkisiz erişim');
+  const isAdmin = user.role === USER_ROLE.ADMIN;
+
   const { periodId, timesheets: incomingTimesheets } = req.body;
   const scope = req.scope;
 
@@ -154,10 +329,18 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
   await withDrizzleTransaction(async (tx) => {
     const period = await periodRepo.findById(tx, periodId);
     if (!period || period.isDeleted) throw badRequest('Geçersiz dönem');
-    if (period.isLocked) throw locked('Bu dönem kilitlenmiş. Puantaj girişi yapılamaz');
 
-    // Çalışan Bilgilerini Çek
+    /* Dönem kilidi bir erişim kuralıdır: kilidi açıp kapatabilen admin,
+       dönemi herkese açmadan doğrudan yazabilir. Bu girişler denetim
+       kaydında ayrı bir action ile izlenir. */
+    if (period.isLocked && !isAdmin) throw locked('Bu dönem kilitlenmiş. Puantaj girişi yapılamaz');
+    const isLockedPeriodOverride = period.isLocked;
+
+    assertDaysWritable(timesheets, period, clock.todayISO(), isAdmin);
+
+    // Önce çalışan satırlarını kilitle (bkz. lockEmployeesForSave), sonra bilgilerini çek
     const employeeIds = timesheets.map((t) => t.employeeId);
+    await timesheetRepo.lockEmployeesForSave(tx, employeeIds);
     const empInfoRows = await timesheetRepo.getEmployeeInfoForBulk(tx, employeeIds);
 
     const employeeMap = new Map(empInfoRows.map((row) => [row.id, row] as const));
@@ -174,23 +357,8 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
       if (unauthorizedEmps.length > 0) throw forbidden('Bu çalışanlar üzerinde işlem yetkiniz yok');
     }
 
-    const settingsResult = await tx.select({ maxWeeklyDays: settings.maxWeeklyDays }).from(settings).limit(1);
-    const maxWeeklyDays = settingsResult[0]?.maxWeeklyDays ?? 6;
-
-    // Haftalık Çalışma Sınırı Kontrolü
-    const periodISOWeeks: string[] = [];
-    const startDt = parseLocalDate(period.startDate);
-    const endDt = parseLocalDate(period.endDate);
-
-    if (startDt && endDt) {
-      const curr = new Date(startDt);
-      while (curr <= endDt) {
-        const w = getISOWeekKey(curr);
-        if (!periodISOWeeks.includes(w)) periodISOWeeks.push(w);
-        curr.setDate(curr.getDate() + 1);
-      }
-    }
-    periodISOWeeks.sort();
+    const { maxWeeklyDays } = await readTimesheetSettings(tx);
+    await assertWeeklyLimit(tx, timesheets, employeeMap, maxWeeklyDays);
 
     const existingRows = await timesheetRepo.getExistingTimesheets(tx, employeeIds, periodId);
     const existingTimesheetMap = new Map<string, string>();
@@ -198,7 +366,7 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
       existingTimesheetMap.set(row.employeeId, row.id);
     }
 
-    // Mevcut tüm puantaj günlerini önceden çek (diff ve limit hesabı için)
+    // Mevcut puantaj günlerini önceden çek (diff hesabı için)
     const existingTimesheetIds = [...existingTimesheetMap.values()];
     const existingDaysRows = existingTimesheetIds.length > 0
       ? await timesheetRepo.getTimesheetDays(tx, existingTimesheetIds)
@@ -225,8 +393,6 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
       }
     }
 
-    const employeeTimesheetIds = new Map<string, string>();
-
     /* Mevcut satırların tamamı TEK UPDATE ile dokunulur — sıralı id
        listesiyle, satır başına ayrı sorgu atmadan. */
     const existingIdsToTouch = timesheets
@@ -235,7 +401,8 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
       .sort();
     await timesheetRepo.touchTimesheets(tx, existingIdsToTouch);
 
-    // 1. Aşama: Timesheet satırlarını oluştur ve haftalık limitleri kontrol et
+    // 1. Aşama: Eksik timesheet satırlarını oluştur
+    const employeeTimesheetIds = new Map<string, string>();
     for (const ts of timesheets) {
       const emp = employeeMap.get(ts.employeeId);
       if (!emp) throw badRequest(`Çalışan bulunamadı: ${ts.employeeId}`);
@@ -249,40 +416,6 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
         });
       }
       employeeTimesheetIds.set(ts.employeeId, timesheetId);
-
-      // Mevcut günleri gelen değişikliklerle birleştir
-      const mergedDays = new Map(employeeExistingDays.get(ts.employeeId));
-      for (const dayEntry of ts.days) {
-        if (dayEntry.markerCode === null) {
-          mergedDays.delete(dayEntry.day);
-        } else {
-          mergedDays.set(dayEntry.day, {
-            markerCode: dayEntry.markerCode,
-            note: dayEntry.note ?? null,
-          });
-        }
-      }
-
-      // Haftalık limit kontrolünü birleşik liste üzerinden yap
-      const weekMap: Record<string, number> = {};
-      for (const [day, dayInfo] of mergedDays.entries()) {
-        if (PAID_CODES.has(dayInfo.markerCode)) {
-          const date = parseLocalDate(day);
-          if (date) {
-            const isoWeek = getISOWeekKey(date);
-            weekMap[isoWeek] = (weekMap[isoWeek] ?? 0) + 1;
-          }
-        }
-      }
-
-      for (const [weekKey, count] of Object.entries(weekMap)) {
-        if (count > maxWeeklyDays) {
-          const empName = `${emp.firstName} ${emp.lastName}`;
-          const idx = periodISOWeeks.indexOf(weekKey);
-          const weekLabel = idx !== -1 ? `${idx + 1}. hafta` : weekKey.split('-W')[1] + '. hafta';
-          throw badRequest(`${empName} için seçili dönemin ${weekLabel}sında ${count} ücretli gün girilmiş (maks: ${maxWeeklyDays})`);
-        }
-      }
     }
 
     // 2. Aşama: Değişiklikleri uygula (Upsert / Delete)
@@ -341,18 +474,20 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
 
     // Hiç değişiklik yoksa log atmıyoruz
     if (totalDaysChanged > 0) {
+      const summary = `${periodLabel} dönemi — ${empCount} çalışan için toplam ${totalDaysChanged} gün değişti.`;
       await createAuditLog(tx, {
-        action: AUDIT_ACTION.TIMESHEET_SAVE,
+        action: isLockedPeriodOverride ? AUDIT_ACTION.TIMESHEET_SAVE_LOCKED_PERIOD : AUDIT_ACTION.TIMESHEET_SAVE,
         actor: buildActor(req),
         entityType: AUDIT_ENTITY_TYPE.TIMESHEET,
         entityId: period.id,
-        summary: `${periodLabel} dönemi — ${empCount} çalışan için toplam ${totalDaysChanged} gün değişti.`,
+        summary: isLockedPeriodOverride ? `Kilitli döneme yönetici girişi — ${summary}` : summary,
         changes: truncateChanges(allChanges, 50),
         metadata: {
           periodLabel,
           periodId: period.id,
           employeeCount: empCount,
           totalDaysChanged,
+          ...(isLockedPeriodOverride ? { lockedPeriodOverride: true } : {}),
         },
       });
     }

@@ -12,6 +12,8 @@ import bcrypt from 'bcrypt';
 import { sql } from 'drizzle-orm';
 import { fakerTR as faker } from '@faker-js/faker';
 import { randomUUID } from 'crypto';
+import { clock } from '../src/utils/clock.js';
+import { isPeriodOpenForEntry } from '../src/utils/periodWindow.js';
 
 dotenv.config();
 const { Pool } = pg;
@@ -193,12 +195,7 @@ async function generatePeriods(db: ReturnType<typeof drizzle>, startDate: string
     const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, '0');
     const periodEnd = isLastMonth ? endDate : `${y}-${mm}-${lastDay}`;
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const graceDate = new Date(new Date(periodEnd + 'T00:00:00').getTime() + 5 * 24 * 60 * 60 * 1000);
-    const graceDateStr = `${graceDate.getFullYear()}-${String(graceDate.getMonth() + 1).padStart(2, '0')}-${String(graceDate.getDate()).padStart(2, '0')}`;
-
-    const isLocked = !(todayStr >= periodStart && todayStr <= graceDateStr);
+    const isLocked = !isPeriodOpenForEntry({ startDate: periodStart, endDate: periodEnd }, clock.todayISO());
 
     await db.execute(sql`
       INSERT INTO app.periods (id, year, month, start_date, end_date, is_locked, is_deleted)

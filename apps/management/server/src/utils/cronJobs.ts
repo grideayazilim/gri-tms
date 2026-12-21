@@ -7,7 +7,9 @@ import { eq, ne, and, lt, sql } from 'drizzle-orm';
 
 import { db } from '../config/database.js';
 import { users, periods } from '../../database/schema.js';
-import { formatPeriodLabel, toISODateString } from './dateUtils.js';
+import { formatPeriodLabel } from './dateUtils.js';
+import { clock, APP_TIMEZONE } from './clock.js';
+import { periodWindowOpenSql, periodWindowPassedSql } from './periodWindow.js';
 import { createAuditLog, SYSTEM_CRON_ACTOR, truncateChanges } from './auditLogger.js';
 import { AUDIT_ACTION, AUDIT_ENTITY_TYPE, USER_STATUS, USER_ROLE } from '@timesheet/shared';
 import * as userRepo from '../repositories/userRepo.js';
@@ -20,11 +22,7 @@ const AUDIT_LOG_RETENTION_MONTHS = 18;
 export async function runNightlyMaintenance(): Promise<void> {
     logger.info('[CRON] Nightly maintenance başladı');
 
-    const todayStr = toISODateString(new Date());
-    if (!todayStr) {
-        logger.error('[CRON] Geçerli yerel tarih alınamadı.');
-        return;
-    }
+    const todayStr = clock.todayISO();
 
     try {
         await db.transaction(async (tx) => {
@@ -67,7 +65,7 @@ export async function runNightlyMaintenance(): Promise<void> {
                 .set({ isLocked: true })
                 .where(and(
                     eq(periods.isLocked, false),
-                    sql`${todayStr}::date >= (${periods.endDate}::date + INTERVAL '5 days')::DATE`,
+                    periodWindowPassedSql(todayStr),
                 ))
                 .returning({ id: periods.id, year: periods.year, month: periods.month });
 
@@ -91,14 +89,13 @@ export async function runNightlyMaintenance(): Promise<void> {
 
             /* Yeni aya geçildiğinde veya dönemin süresi başladığında kilidi
                otomatik aç. Admin'in "Veri Girişini Kilitle" ile koyduğu kilit de
-               dahil; dönem penceresi içindeki her kilit gece açılır. */
+               dahil; dönem penceresi (bkz. periodWindow) içindeki her kilit gece açılır. */
             const unlockedPeriods = await tx.update(periods)
                 .set({ isLocked: false })
                 .where(and(
                     eq(periods.isLocked, true),
                     eq(periods.isDeleted, false),
-                    sql`${todayStr}::date >= ${periods.startDate}::date`,
-                    sql`${todayStr}::date < (${periods.endDate}::date + INTERVAL '5 days')::DATE`,
+                    periodWindowOpenSql(todayStr),
                 ))
                 .returning({ id: periods.id, year: periods.year, month: periods.month });
 
@@ -157,9 +154,10 @@ export async function runNightlyMaintenance(): Promise<void> {
 }
 
 export function initCronJobs(): void {
+    // Gece yarısı uygulamanın saat dilimine göre — clock.todayISO ile aynı gün
     cron.schedule('0 0 * * *', async () => {
         await runNightlyMaintenance();
-    });
+    }, { timezone: APP_TIMEZONE });
 
     logger.info('Cron jobs başlatıldı');
 }

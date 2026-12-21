@@ -3,7 +3,7 @@
    Kullanıcılarla ilgili tüm veritabanı sorgularını barındırır.
    Controller'lar iş mantığı + response shaping yapar; SQL burada yaşar.
    ======================================================================== */
-import { eq, and, ne, ilike, sql, count } from 'drizzle-orm';
+import { eq, and, ne, ilike, sql, count, inArray, asc } from 'drizzle-orm';
 
 import type { DbExecutor } from '../types/db.js';
 import { users, units, locations, settings } from '../../database/schema.js';
@@ -255,3 +255,28 @@ export async function updateProfile(
 
 // Lookup helper'lar locationRepo'ya taşındı; userRepo'dan re-export edilir
 export { lookupUnitNames, lookupLocationNames } from './locationRepo.js';
+
+/**
+ * Verilen birimlerin sorumlu kullanıcıları. Süresi dolmuş hesaplar da
+ * döner: geçmişte giriş yapmış olabilirler. Onay bekleyenler hiç giriş
+ * yapamadığı için dahil edilmez.
+ */
+export async function getResponsiblesByUnitIds(
+  executor: DbExecutor,
+  unitIds: string[],
+): Promise<{ unitId: string; username: string; status: UserRow['status'] }[]> {
+  if (unitIds.length === 0) return [];
+
+  const rows = await executor
+    .select({ unitId: users.unitId, username: users.username, status: users.status })
+    .from(users)
+    .where(and(
+      eq(users.role, USER_ROLE.RESPONSIBLE),
+      inArray(users.unitId, unitIds),
+      inArray(users.status, [USER_STATUS.ACTIVE, USER_STATUS.EXPIRED]),
+    ))
+    .orderBy(asc(users.username));
+
+  // RESPONSIBLE için unit_id DB kısıtıyla zorunlu; tip daraltması için süzülür
+  return rows.flatMap((r) => (r.unitId ? [{ unitId: r.unitId, username: r.username, status: r.status }] : []));
+}

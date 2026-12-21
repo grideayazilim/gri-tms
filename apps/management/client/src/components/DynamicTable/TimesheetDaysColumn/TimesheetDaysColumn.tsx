@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useCallback, memo, useMemo } from "react";
 import { format, parseISO } from "date-fns";
 import { tr } from "date-fns/locale";
-import { MARKER_LIST, MARKERS, type MarkerCode } from "@timesheet/shared";
+import { MARKER_LIST, MARKERS, getDayEditability, type MarkerCode } from "@timesheet/shared";
 import type { TimesheetUIRow } from "../../../hooks/data/useTimesheets";
+import { DAY_LOCK_MESSAGES, ADMIN_OVERRIDE_CELL_MESSAGE } from "../../../constants/timesheet";
 import "./TimesheetDaysColumn.scss";
 
 // ─── Yardımcı Fonksiyonlar ───────────────────────────────────────────────────
@@ -23,6 +24,14 @@ const isWeekendDay = (dateStr: string) => {
 
 const OTHER_MARKERS = MARKER_LIST.filter((m) => m.code !== MARKERS.X.code);
 
+/**
+ * Hücrenin kilit durumu:
+ *  - open:     düzenlenebilir
+ *  - blocked:  düzenlenemez (gelecek gün, sorumlu için kilitli dönem) — koyu kırmızı
+ *  - override: kilitli dönem ama admin düzenleyebilir — saydam kırmızı
+ */
+type CellLockState = "open" | "blocked" | "override";
+
 interface TimesheetDaysColumnProps {
   row: TimesheetUIRow;
   timesheetDays: Record<string, MarkerCode>;
@@ -30,7 +39,10 @@ interface TimesheetDaysColumnProps {
   periodDays: string[];
   onDayClick: (row: TimesheetUIRow, dateStr: string, markerCode: MarkerCode) => void;
   isPublicHoliday?: ((dateStr: string) => boolean) | undefined;
-  isLocked?: boolean;
+  isLocked: boolean;
+  /** Sunucunun bugünü; bilinmiyorsa (null) bütün günler kapalı sayılır. */
+  today: string | null;
+  isAdmin: boolean;
 }
 
 // ─── Alt Hücre Bileşeni (Memoized) ─────────────────────────────────────────────
@@ -43,12 +55,13 @@ interface TimesheetDayCellProps {
   isHoliday: boolean;
   value: string;
   originalValue: string;
-  isLocked: boolean;
+  lockState: CellLockState;
+  lockMessage: string | null;
   onMouseEnter: (e: React.MouseEvent, dateStr: string) => void;
   onMouseLeave: () => void;
   onClick: (dateStr: string) => void;
-  onContextMenu: (e: React.MouseEvent, dateStr: string, isHoliday: boolean) => void;
-  onTouchStart: (e: React.TouchEvent, dateStr: string, isHoliday: boolean) => void;
+  onContextMenu: (e: React.MouseEvent, dateStr: string, isDisabled: boolean) => void;
+  onTouchStart: (e: React.TouchEvent, dateStr: string, isDisabled: boolean) => void;
   onTouchEnd: () => void;
   onTouchMove: () => void;
 }
@@ -60,7 +73,8 @@ const TimesheetDayCell = memo(({
   isHoliday,
   value,
   originalValue,
-  isLocked,
+  lockState,
+  lockMessage,
   onMouseEnter,
   onMouseLeave,
   onClick,
@@ -70,6 +84,7 @@ const TimesheetDayCell = memo(({
   onTouchMove,
 }: TimesheetDayCellProps) => {
   const dirty = value !== originalValue;
+  const isDisabled = lockState === "blocked" || isHoliday;
 
   return (
     <button
@@ -79,15 +94,19 @@ const TimesheetDayCell = memo(({
         value ? "ts-day-cell--marked" : "",
         isWeekend ? "ts-day-cell--weekend" : "",
         dirty ? "ts-day-cell--dirty" : "",
+        lockState === "override" && !isDisabled ? "ts-day-cell--override" : "",
       ].filter(Boolean).join(" ")}
       onMouseEnter={(e) => onMouseEnter(e, dateStr)}
       onMouseLeave={onMouseLeave}
       onClick={() => onClick(dateStr)}
-      onContextMenu={(e) => onContextMenu(e, dateStr, isHoliday)}
-      onTouchStart={(e) => onTouchStart(e, dateStr, isHoliday)}
+      onContextMenu={(e) => onContextMenu(e, dateStr, isDisabled)}
+      onTouchStart={(e) => onTouchStart(e, dateStr, isDisabled)}
       onTouchEnd={onTouchEnd}
       onTouchMove={onTouchMove}
-      disabled={isLocked || isHoliday}
+      disabled={isDisabled}
+      /* Tarayıcılar disabled butona fare olayı iletmez; özel ipucu burada
+         açılamadığı için kilit nedeni tarayıcının kendi ipucuyla gösterilir */
+      title={lockState === "blocked" && lockMessage ? lockMessage : undefined}
     >
       <span className={`ts-day-cell__num${value ? " ts-day-cell__num--top" : ""}`}>
         {day}
@@ -110,6 +129,8 @@ const TimesheetDaysColumn = memo(({
   onDayClick,
   isPublicHoliday,
   isLocked,
+  today,
+  isAdmin,
 }: TimesheetDaysColumnProps) => {
   const [contextMenu, setContextMenu] = useState<{ day: string, centerX: number, y: number, showDate: boolean } | null>(null);
   const [menuClosing, setMenuClosing] = useState(false);
@@ -178,19 +199,44 @@ const TimesheetDaysColumn = memo(({
     }
   }, []);
 
-  // Periyot bilgilerini önceden hesapla
+  // Periyot bilgilerini önceden hesapla. Kilit durumu ortak paketteki kuraldan
+  // gelir; sunucu kaydı aynı fonksiyonla kabul eder.
   const dayMetadata = useMemo(() => {
-    return periodDays.map(dateStr => ({
-      dateStr,
-      day: parseInt(dateStr.split("-")[2] ?? '', 10),
-      isWeekend: isWeekendDay(dateStr),
-      isHoliday: isPublicHoliday?.(dateStr) ?? false
-    }));
-  }, [periodDays, isPublicHoliday]);
+    return periodDays.map(dateStr => {
+      const editability = getDayEditability({
+        day: dateStr,
+        // Bugün bilinmiyorsa her gün gelecek sayılır: bilinmeyen durumda kapalı
+        today: today ?? "",
+        isPeriodLocked: isLocked,
+        isAdmin,
+      });
+      const lockState: CellLockState = !editability.editable
+        ? "blocked"
+        : editability.isAdminOverride ? "override" : "open";
+      const lockMessage = editability.isAdminOverride
+        ? ADMIN_OVERRIDE_CELL_MESSAGE
+        : editability.reason ? DAY_LOCK_MESSAGES[editability.reason] : null;
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, dateStr: string, isHoliday: boolean) => {
+      return {
+        dateStr,
+        day: parseInt(dateStr.split("-")[2] ?? '', 10),
+        isWeekend: isWeekendDay(dateStr),
+        isHoliday: isPublicHoliday?.(dateStr) ?? false,
+        lockState,
+        lockMessage,
+      };
+    });
+  }, [periodDays, isPublicHoliday, today, isLocked, isAdmin]);
+
+  // Açık hücrelerin ipucunda tarihin altında kilit notunu göstermek için (admin)
+  const lockMessageByDay = useMemo(
+    () => new Map(dayMetadata.map(({ dateStr, lockMessage }) => [dateStr, lockMessage])),
+    [dayMetadata],
+  );
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, dateStr: string, isDisabled: boolean) => {
     e.preventDefault();
-    if (isLocked || isHoliday) return;
+    if (isDisabled) return;
 
     clearTimeout(hoverCloseTimer.current);
     clearTimeout(hoverTimer.current);
@@ -204,9 +250,9 @@ const TimesheetDaysColumn = memo(({
       y: rect.bottom + 8,
       showDate: false,
     });
-  }, [isLocked]);
+  }, []);
 
-  const handleTouchStart = useCallback((e: React.TouchEvent, dateStr: string, isHoliday: boolean) => {
+  const handleTouchStart = useCallback((e: React.TouchEvent, dateStr: string, isDisabled: boolean) => {
     longPressTriggered.current = false;
     clearTimeout(hoverCloseTimer.current);
     clearTimeout(hoverTimer.current);
@@ -214,7 +260,7 @@ const TimesheetDaysColumn = memo(({
 
     const rect = e.currentTarget.getBoundingClientRect();
     longPressTimer.current = setTimeout(() => {
-      if (isLocked || isHoliday) return;
+      if (isDisabled) return;
       longPressTriggered.current = true;
       setMenuClosing(false);
       setContextMenu({
@@ -224,7 +270,7 @@ const TimesheetDaysColumn = memo(({
         showDate: true,
       });
     }, 500);
-  }, [isLocked]);
+  }, []);
 
   const handleClick = useCallback((dateStr: string) => {
     if (longPressTriggered.current) {
@@ -275,7 +321,7 @@ const TimesheetDaysColumn = memo(({
 
   return (
     <div className="day-grid">
-      {dayMetadata.map(({ dateStr, day, isWeekend, isHoliday }) => {
+      {dayMetadata.map(({ dateStr, day, isWeekend, isHoliday, lockState, lockMessage }) => {
         const value = getDayValue(timesheetDays, dateStr);
         const originalValue = originalDays?.[dateStr] || "";
 
@@ -288,7 +334,8 @@ const TimesheetDaysColumn = memo(({
             isHoliday={isHoliday}
             value={value}
             originalValue={originalValue}
-            isLocked={isLocked ?? false}
+            lockState={lockState}
+            lockMessage={lockMessage}
             onMouseEnter={handleMouseEnter}
             onMouseLeave={handleMouseLeave}
             onClick={handleClick}
@@ -307,6 +354,9 @@ const TimesheetDaysColumn = memo(({
         >
           <span className="date-tooltip__arrow" />
           <div className="date-tooltip__text">{getDateTooltip(hoverDay)}</div>
+          {lockMessageByDay.get(hoverDay) && (
+            <div className="date-tooltip__note">{lockMessageByDay.get(hoverDay)}</div>
+          )}
         </div>
       )}
 

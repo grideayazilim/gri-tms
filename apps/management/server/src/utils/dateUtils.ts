@@ -2,7 +2,7 @@
    TARİH YARDIMCI FONKSİYONLARI (SERVER)
    Tüm tarih işlemleri bu dosyadan yönetilir; date-fns üzerine kurulmuştur.
    ======================================================================== */
-import { format, isValid, startOfMonth, endOfMonth, eachMonthOfInterval, eachDayOfInterval, parseISO, getISOWeek, getISOWeekYear } from 'date-fns';
+import { format, isValid, startOfMonth, endOfMonth, eachMonthOfInterval, eachDayOfInterval, parseISO } from 'date-fns';
 
 
 
@@ -56,12 +56,4 @@ export { startOfMonth, endOfMonth, eachMonthOfInterval, eachDayOfInterval };
 
 export function formatPeriodLabel(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`;
-}
-
-// ─── ISO hafta anahtarı ───────────────────────────────────────────────────────
-
-export function getISOWeekKey(date: Date): string {
-  const week = getISOWeek(date);
-  const year = getISOWeekYear(date);
-  return `${year}-W${String(week).padStart(2, '0')}`;
 }

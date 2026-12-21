@@ -239,9 +239,13 @@ export interface TestPeriod {
   month: number
 }
 
-export async function createPeriod(year: number, month: number, overrides: { isLocked?: boolean } = {}): Promise<TestPeriod> {
-  const startDate = `${year}-${String(month).padStart(2, '0')}-01`
-  const endDate = `${year}-${String(month).padStart(2, '0')}-28`
+export async function createPeriod(
+  year: number,
+  month: number,
+  overrides: { isLocked?: boolean; startDate?: string; endDate?: string } = {},
+): Promise<TestPeriod> {
+  const startDate = overrides.startDate ?? `${year}-${String(month).padStart(2, '0')}-01`
+  const endDate = overrides.endDate ?? `${year}-${String(month).padStart(2, '0')}-28`
 
   const [period] = await db.insert(periods).values({
     year,
@@ -257,12 +261,16 @@ export async function createPeriod(year: number, month: number, overrides: { isL
 
 /* ─── Sistem Ayarları Yardımcısı ───────────────────────────────────── */
 
-export async function createSettings(): Promise<void> {
-  // Eğer settings kaydı yoksa oluştur
+export async function createSettings(overrides: { maxWeeklyDays?: number } = {}): Promise<void> {
+  // Eğer settings kaydı yoksa oluştur; haftalık sınır verildiyse mevcut kaydı da günceller
+  const maxWeeklyDays = overrides.maxWeeklyDays ?? 6
+  const onConflict = overrides.maxWeeklyDays !== undefined
+    ? sql`DO UPDATE SET max_weekly_days = EXCLUDED.max_weekly_days`
+    : sql`DO NOTHING`
   await db.execute(sql`
     INSERT INTO app.settings (id, daily_wage, max_weekly_days, program_start_date, program_end_date)
-    VALUES (1, 500.00, 6, '2024-01-01', '2026-12-31')
-    ON CONFLICT (id) DO NOTHING
+    VALUES (1, 500.00, ${maxWeeklyDays}, '2024-01-01', '2026-12-31')
+    ON CONFLICT (id) ${onConflict}
   `)
 }
 

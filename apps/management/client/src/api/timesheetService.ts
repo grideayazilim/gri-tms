@@ -2,7 +2,7 @@
    TIMESHEET SERVICE (PUANTAJ SERVİSİ)
    Çalışanların puantaj girişleri ve dönem kilitleri.
    ======================================================================== */
-import type { ApiResponse, PaginationMeta, TimesheetListItem, PeriodItem, TimesheetSaveType } from '@timesheet/shared';
+import type { ApiResponse, TimesheetListResponse, PeriodItem, TimesheetSaveType } from '@timesheet/shared';
 
 import { api } from './httpClient';
 
@@ -11,16 +11,11 @@ import { api } from './httpClient';
 // Client-side params: month sent as "YYYY-MM" string (not server-side year+month numbers)
 export type TimesheetListParams = Record<string, string | number | undefined>;
 
-interface TimesheetListData {
-  timesheets: TimesheetListItem[];
-  pagination: PaginationMeta;
-}
-
 // ─── Servis ───────────────────────────────────────────────────────────────────
 
 // Puantaj listesini getir (Ay/Yıl, Birim, Yerleşke filtreleri ile)
 export const getTimesheets = (params: TimesheetListParams = {}) =>
-  api.get<ApiResponse<TimesheetListData>>('/timesheets', { params });
+  api.get<ApiResponse<TimesheetListResponse>>('/timesheets', { params });
 
 // Puantajları toplu olarak kaydet veya güncelle
 export const saveTimesheets = (periodId: string, timesheets: TimesheetSaveType['timesheets']) =>

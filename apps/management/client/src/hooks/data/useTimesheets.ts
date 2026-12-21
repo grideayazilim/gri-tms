@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 
-import type { MarkerCode, PaginationMeta, PeriodItem, Result, TimesheetListItem } from '@timesheet/shared';
+import type { MarkerCode, PaginationMeta, PeriodItem, Result, TimesheetListItem, TimesheetRuleContext } from '@timesheet/shared';
 
 import { timesheetService } from '../../api';
 import { TURKISH_MONTHS_UPPER } from '../../utils/dateUtils';
@@ -34,6 +34,8 @@ export interface TimesheetUIRow {
   periodId: string;
   isLocked: boolean;
   timesheet_days: Record<string, MarkerCode>;
+  /** Ay geçişindeki haftalarda komşu dönemin ücretli günleri (haftalık sınır kontrolü için). */
+  outsidePeriodPaidDays: string[];
   workDaysCount?: number;
 }
 
@@ -41,6 +43,8 @@ export interface UseTimesheetsReturn {
   timesheets: TimesheetUIRow[];
   setTimesheets: React.Dispatch<React.SetStateAction<TimesheetUIRow[]>>;
   pagination: PaginationMeta | null;
+  /** Sunucunun bugünü ve haftalık sınır; ilk yanıt gelene kadar null. */
+  ruleContext: TimesheetRuleContext | null;
   periods: UIPeriod[];
   isLoading: boolean;
   isSaving: boolean;
@@ -92,6 +96,7 @@ const mapTimesheetToUI = (ts: TimesheetListItem): TimesheetUIRow => {
     // API tarafındaki Period join'e bağlı isLocked alanının güvenli erişimi
     isLocked: ts.period?.isLocked ?? false,
     timesheet_days,
+    outsidePeriodPaidDays: ts.outsidePeriodPaidDays,
     // totalWorkDays varsa ekle
     ...(ts.totalWorkDays !== undefined ? { workDaysCount: ts.totalWorkDays } : {}),
   };
@@ -131,6 +136,7 @@ const mapUIToSavePayload = (uiRows: TimesheetUIRow[], originalMap: Map<string, T
 export const useTimesheets = (): UseTimesheetsReturn => {
   const [timesheets, setTimesheets] = useState<TimesheetUIRow[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
+  const [ruleContext, setRuleContext] = useState<TimesheetRuleContext | null>(null);
   const [periods, setPeriods] = useState<UIPeriod[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -148,6 +154,7 @@ export const useTimesheets = (): UseTimesheetsReturn => {
         const mapped = response.data.timesheets.map(mapTimesheetToUI);
         setTimesheets(mapped);
         setPagination(response.data.pagination);
+        setRuleContext(response.data.context);
         return { success: true, data: { rows: mapped } };
       } else {
         setTimesheets([]);
@@ -236,6 +243,7 @@ export const useTimesheets = (): UseTimesheetsReturn => {
     timesheets,
     setTimesheets,
     pagination,
+    ruleContext,
     periods,
     isLoading,
     isSaving,

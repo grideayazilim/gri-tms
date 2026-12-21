@@ -2,6 +2,8 @@ import { eq, and, desc, lt, gt, ne, sql, or } from 'drizzle-orm';
 import { users, locations, units, settings, periods } from '../../database/schema.js';
 import type { DbExecutor } from '../types/db.js';
 import { USER_ROLE, USER_STATUS } from '@timesheet/shared';
+import { clock } from '../utils/clock.js';
+import { isPeriodOpenForEntry } from '../utils/periodWindow.js';
 
 export const settingsRepo = {
   /**
@@ -106,14 +108,8 @@ export const settingsRepo = {
    * Belirtilen dönemi ekler veya günceller
    */
   async upsertPeriod(executor: DbExecutor, data: { year: number; month: number; startDate: string; endDate: string }) {
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    
-    const end = new Date(data.endDate + 'T00:00:00');
-    const graceDate = new Date(end.getTime() + 5 * 24 * 60 * 60 * 1000);
-    const graceDateStr = `${graceDate.getFullYear()}-${String(graceDate.getMonth() + 1).padStart(2, '0')}-${String(graceDate.getDate()).padStart(2, '0')}`;
-
-    const isLocked = !(todayStr >= data.startDate && todayStr <= graceDateStr);
+    // Yeni dönemin ilk kilit durumu gece bakımıyla aynı kuraldan gelir
+    const isLocked = !isPeriodOpenForEntry(data, clock.todayISO());
 
     await executor.insert(periods)
       .values({

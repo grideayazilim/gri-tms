@@ -95,6 +95,8 @@ export function buildActor(req: Request): AuditActor {
 }
 
 export const SYSTEM_CRON_ACTOR: AuditActor = { username: 'SYSTEM_CRON', role: 'SYSTEM' };
+// Sunucuda elle çalıştırılan bakım komutları (src/scripts) — kişi değil, komut
+export const SYSTEM_SCRIPT_ACTOR: AuditActor = { username: 'SYSTEM_SCRIPT', role: 'SYSTEM' };
 
 // ============================================================
 // Value formatters

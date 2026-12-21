@@ -102,8 +102,19 @@ vi.mock('../../context/AuthContext', () => ({
   AuthProvider: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }));
 
+// Satır, sayfanın kullandığı alanlarla birlikte; testler yalnızca farkı ezer
+const makeRow = (overrides: Record<string, unknown> = {}) => ({
+  id: '1', tcNo: '123', firstName: 'Ahmet', lastName: 'Yılmaz', name: 'Ahmet Yılmaz',
+  timesheet_days: {}, workDaysCount: 0, isLocked: false, outsidePeriodPaidDays: [],
+  ...overrides,
+});
+
+const adminAuth = { user: { username: 'admin', role: 'ADMIN' }, isAdmin: true };
+const responsibleAuth = { user: { username: 'sorumlu', role: 'RESPONSIBLE', locationId: '1', unitId: '1' }, isAdmin: false };
+
 const defaultTimesheetMock = {
-  timesheets: [{ id: '1', tcNo: '123', firstName: 'Ahmet', lastName: 'Yılmaz', timesheet_days: {}, workDaysCount: 0, isLocked: false }],
+  timesheets: [makeRow()],
+  ruleContext: { today: '2024-05-31', maxWeeklyDays: 6 },
   setTimesheets: mockSetTimesheets,
   pagination: { total: 1, page: 1, limit: 10 },
   isLoading: false,
@@ -115,6 +126,13 @@ const defaultTimesheetMock = {
   periods: [{ value: '2024-05', label: 'Mayıs 2024', id: 'p1', isLocked: false, startDate: '2024-05-01', endDate: '2024-05-31' }],
   fetchPeriods: vi.fn(),
 };
+
+// Hook mock'ları için tipli yardımcılar; yalnızca verilen alanlar varsayılanı ezer
+type TimesheetsHook = ReturnType<typeof useTimesheetsModule.useTimesheets>;
+const mockTimesheetsHook = (overrides: Record<string, unknown> = {}) =>
+  vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue({ ...defaultTimesheetMock, ...overrides } as unknown as TimesheetsHook);
+const mockAuth = (auth: typeof adminAuth | typeof responsibleAuth) =>
+  vi.mocked(useAuth).mockReturnValue(auth as unknown as ReturnType<typeof useAuth>);
 
 function renderTimesheetPage() {
   return render(
@@ -129,7 +147,11 @@ function renderTimesheetPage() {
 describe('TimesheetPage (Puantaj Yönetimi)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue(defaultTimesheetMock as any);
+    mockTimesheetsHook();
+    mockAuth(adminAuth);
+    vi.mocked(usePublicHolidays).mockReturnValue({
+      holidayDays: new Set(), holidayNames: new Map(), isPublicHoliday: () => false, getHolidayName: () => null,
+    });
   });
 
   it('1. Case: Sayfa başlığı ve çalışan listesi doğru render edilmeli', async () => {
@@ -156,16 +178,15 @@ describe('TimesheetPage (Puantaj Yönetimi)', () => {
     expect(await screen.findByText('Veri Girişini Kilitle')).toBeInTheDocument();
   });
 
-  it('4. Case: Loading state aktifken tablo loader göstermeli', async () => {
-    vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue({
-      ...defaultTimesheetMock,
-      isLoading: true
-    } as any);
+  it('4. Case: Loading state aktifken yalnızca tablo loader göstermeli, filtreler yerinde kalmalı', async () => {
+    mockTimesheetsHook({ isLoading: true });
 
     renderTimesheetPage();
 
-    expect(await screen.findByTestId('shell-loading')).toBeInTheDocument();
     expect(await screen.findByTestId('table-loader')).toBeInTheDocument();
+    // Sayfa içeriği kaldırılmamalı: arama kutusu kalkarsa yazarken odak kaybolur
+    expect(screen.getByTestId('shell-ready')).toBeInTheDocument();
+    expect(screen.getByTestId('mock-filter-bar')).toBeInTheDocument();
   });
 
   it('5. Case: isSaving aktifken kaydet butonu "Kaydediliyor..." metnini göstermeli', async () => {
@@ -202,11 +223,11 @@ describe('TimesheetPage (Puantaj Yönetimi)', () => {
     });
   });
 
-  it('9. Case: Kilitlenmiş dönemde hücreye tıklanınca uyarı toast göstermeli', async () => {
-    vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue({
-      ...defaultTimesheetMock,
-      timesheets: [{ id: '1', tcNo: '123', firstName: 'Ahmet', lastName: 'Yılmaz', timesheet_days: {}, workDaysCount: 0, isLocked: true }],
-    } as any);
+  it('9. Case: Kilitlenmiş dönemde sorumlu hücreye tıklayınca uyarı toast göstermeli', async () => {
+    mockAuth(responsibleAuth);
+    mockTimesheetsHook({
+      timesheets: [makeRow({ isLocked: true })],
+    });
 
     renderTimesheetPage();
 
@@ -239,7 +260,7 @@ describe('TimesheetPage (Puantaj Yönetimi)', () => {
     // but timesheets mock already has a day marked → hasGlobalChanges = true
     vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue({
       ...defaultTimesheetMock,
-      timesheets: [{ id: '1', tcNo: '123', firstName: 'Ahmet', lastName: 'Yılmaz', timesheet_days: { '2024-05-01': 'X' }, workDaysCount: 1, isLocked: false }],
+      timesheets: [makeRow({ timesheet_days: { '2024-05-01': 'X' }, workDaysCount: 1 })],
       isSaving: false,
     } as any);
 
@@ -272,13 +293,96 @@ describe('TimesheetPage (Puantaj Yönetimi)', () => {
   });
 
   it('13. Case: Non-admin kullanıcı kilit checkbox görmemeli', async () => {
-    vi.mocked(useAuth).mockReturnValue({
-      user: { username: 'sorumlu', role: 'RESPONSIBLE', locationId: '1', unitId: '1' },
-      isAdmin: false,
-    } as any);
+    mockAuth(responsibleAuth);
 
     renderTimesheetPage();
     expect(await screen.findByText('Puantaj İşaretleme')).toBeInTheDocument();
     expect(screen.queryByText('Veri Girişini Kilitle')).not.toBeInTheDocument();
+  });
+
+  it('14. Case: Gelecek güne tıklanınca uyarı gösterilmeli ve işaret konmamalı', async () => {
+    mockTimesheetsHook({
+      ruleContext: { today: '2024-05-01', maxWeeklyDays: 6 },
+    });
+
+    renderTimesheetPage();
+
+    fireEvent.click(await screen.findByText('02'));
+
+    expect(await screen.findByText('Gelecek tarihlere giriş yapılamaz.')).toBeInTheDocument();
+    expect(mockSetTimesheets).not.toHaveBeenCalled();
+  });
+
+  it('15. Case: Admin kilitli dönemde işaret koyabilmeli ve uyarı bandını görmeli', async () => {
+    mockTimesheetsHook({
+      timesheets: [makeRow({ isLocked: true })],
+      // Sayfa dönemin kilit durumunu çekilen satırlardan okur
+      fetchTimesheets: vi.fn().mockResolvedValue({ success: true, data: { rows: [makeRow({ isLocked: true })] } }),
+    });
+
+    renderTimesheetPage();
+
+    expect(await screen.findByText('Bu dönem kilitli — yönetici olarak düzenliyorsunuz.')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText('01'));
+    await waitFor(() => {
+      expect(mockSetTimesheets).toHaveBeenCalled();
+    });
+    expect(screen.queryByText('Bu dönem kilitlenmiş, değişiklik yapılamaz.')).not.toBeInTheDocument();
+  });
+
+  it('16. Case: Açık dönemde admin uyarı bandını görmemeli', async () => {
+    renderTimesheetPage();
+
+    expect(await screen.findByText('Veri Girişini Kilitle')).toBeInTheDocument();
+    expect(screen.queryByText('Bu dönem kilitli — yönetici olarak düzenliyorsunuz.')).not.toBeInTheDocument();
+  });
+
+  it('17. Case: Haftalık sınır komşu ayın günleriyle birlikte aşılırsa uyarı gösterilmeli', async () => {
+    // 29 Nisan – 5 Mayıs haftası: Nisan'da 2 gün (önceki dönem) + 1 Mayıs = 3 gün
+    mockTimesheetsHook({
+      ruleContext: { today: '2024-05-31', maxWeeklyDays: 3 },
+      timesheets: [makeRow({
+        timesheet_days: { '2024-05-01': 'X' },
+        workDaysCount: 1,
+        outsidePeriodPaidDays: ['2024-04-29', '2024-04-30'],
+      })],
+    });
+
+    renderTimesheetPage();
+
+    fireEvent.click(await screen.findByText('02'));
+
+    expect(await screen.findByText(
+      'Ahmet Yılmaz 29 Nisan – 5 Mayıs haftasında zaten 3 gün çalışmış (Nisan: 2, Mayıs: 1). Sınır: 3.',
+    )).toBeInTheDocument();
+    expect(mockSetTimesheets).not.toHaveBeenCalled();
+  });
+
+  it('18. Case: Sınırın altındaki haftada işaret konabilmeli', async () => {
+    mockTimesheetsHook({
+      ruleContext: { today: '2024-05-31', maxWeeklyDays: 3 },
+      timesheets: [makeRow({ outsidePeriodPaidDays: ['2024-04-29', '2024-04-30'] })],
+    });
+
+    renderTimesheetPage();
+
+    fireEvent.click(await screen.findByText('01'));
+
+    await waitFor(() => {
+      expect(mockSetTimesheets).toHaveBeenCalled();
+    });
+  });
+
+  it('19. Case: Kural bağlamı yüklenmeden tıklama hiçbir şey yapmamalı', async () => {
+    mockTimesheetsHook({
+      ruleContext: null,
+    });
+
+    renderTimesheetPage();
+
+    fireEvent.click(await screen.findByText('01'));
+
+    expect(mockSetTimesheets).not.toHaveBeenCalled();
   });
 });

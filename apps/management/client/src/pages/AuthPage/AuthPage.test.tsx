@@ -107,6 +107,42 @@ describe('AuthPage (Giriş & Kayıt) Sayfası', () => {
     expect(await screen.findByLabelText('Birim')).toBeInTheDocument();
   });
 
+  it('Kayıt Akışı: Birim Yöneticisi seçilebilmeli ve Yerleşke/Birim alanları açılmalı', async () => {
+    renderAuthPage();
+    fireEvent.click(screen.getByText('Hesap oluştur'));
+    const roleSelect = await screen.findByLabelText('Kullanıcı Türü') as HTMLSelectElement;
+    expect(Array.from(roleSelect.options).map((o) => o.textContent)).toContain('Birim Yöneticisi');
+
+    fireEvent.change(roleSelect, { target: { value: 'OFFICIAL' } });
+
+    expect(await screen.findByLabelText('Yerleşke')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Birim')).toBeInTheDocument();
+  });
+
+  it('Kayıt Akışı: Birim Yöneticisi başvurusu birim ve yerleşkeyle gönderilmeli', async () => {
+    mockRegister.mockResolvedValue({ success: true });
+    renderAuthPage();
+    fireEvent.click(screen.getByText('Hesap oluştur'));
+
+    fireEvent.change(await screen.findByLabelText('Kullanıcı Türü'), { target: { value: 'OFFICIAL' } });
+    fireEvent.change(await screen.findByLabelText('Yerleşke'), { target: { value: VALID_UUID } });
+    fireEvent.change(await screen.findByLabelText('Birim'), { target: { value: VALID_UNIT_UUID } });
+    fireEvent.change(screen.getByLabelText('Kullanıcı Adı'), { target: { value: 'yeniyonetici' } });
+    fireEvent.change(screen.getByLabelText('Şifre'), { target: { value: 'Sifre123!AB' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hesap Oluştur' }));
+    });
+
+    await waitFor(() => expect(mockRegister).toHaveBeenCalledWith({
+      username: 'yeniyonetici',
+      password: 'Sifre123!AB',
+      role: 'OFFICIAL',
+      locationId: VALID_UUID,
+      unitId: VALID_UNIT_UUID,
+    }), { timeout: 2000 });
+  });
+
   it('Kayıt Akışı: Başarılı kayıt sonrası Toast gösterilmeli ve giriş sekmesine dönmeli', async () => {
     mockRegister.mockResolvedValue({ success: true });
     renderAuthPage();

@@ -52,6 +52,37 @@ describe('userEditSchema', () => {
     expect(result.success).toBe(true)
   })
 
+  it('OFFICIAL (Birim Yöneticisi) için de expiryDate, locationId, unitId zorunludur', () => {
+    const result = userEditSchema.safeParse({
+      role: 'OFFICIAL',
+      expiryDate: null,
+      locationId: null,
+      unitId: null,
+    })
+    expect(result.success).toBe(false)
+    const messages = result.error?.issues.map(i => i.message)
+    expect(messages).toEqual([
+      'Birim Yöneticisi için geçerlilik tarihi zorunludur',
+      'Birim Yöneticisi için yerleşke seçimi zorunludur',
+      'Birim Yöneticisi için birim seçimi zorunludur',
+    ])
+  })
+
+  it('OFFICIAL rolü ile tüm alanlar dolu ise başarılı olur', () => {
+    const result = userEditSchema.safeParse({
+      role: 'OFFICIAL',
+      expiryDate: '2025-12-31',
+      locationId: 'loc-1',
+      unitId: 'unit-1',
+    })
+    expect(result.success).toBe(true)
+  })
+
+  it('ADMIN rolünde birim/yerleşke/tarih zorunlu değildir', () => {
+    const result = userEditSchema.safeParse({ role: 'ADMIN', expiryDate: null, locationId: null, unitId: null })
+    expect(result.success).toBe(true)
+  })
+
   it('forceNewPassword 10 karakterden kısa ise reddeder', () => {
     const result = userEditSchema.safeParse({ forceNewPassword: 'short' })
     expect(result.success).toBe(false)

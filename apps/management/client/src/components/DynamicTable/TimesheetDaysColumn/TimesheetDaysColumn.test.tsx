@@ -32,7 +32,7 @@ describe('TimesheetDaysColumn Bileşeni', () => {
     onDayClick: vi.fn(),
     isLocked: false,
     today: '2024-05-31',
-    isAdmin: false,
+    role: 'RESPONSIBLE' as const,
   };
 
   it('verilen günleri buton olarak render etmeli', () => {
@@ -103,7 +103,7 @@ describe('TimesheetDaysColumn Bileşeni', () => {
     });
 
     it('gelecek gün kuralı admin için de geçerli olmalı', () => {
-      render(<TimesheetDaysColumn {...defaultProps} today="2024-05-01" isAdmin isLocked />);
+      render(<TimesheetDaysColumn {...defaultProps} today="2024-05-01" role="ADMIN" isLocked />);
       expect(dayButton('2')).toBeDisabled();
     });
 
@@ -121,7 +121,7 @@ describe('TimesheetDaysColumn Bileşeni', () => {
 
     it('kilitli dönemde admin düzenleyebilmeli ve hücre saydam kırmızı görünmeli', async () => {
       const mockOnClick = vi.fn();
-      render(<TimesheetDaysColumn {...defaultProps} isLocked isAdmin onDayClick={mockOnClick} />);
+      render(<TimesheetDaysColumn {...defaultProps} isLocked role="ADMIN" onDayClick={mockOnClick} />);
 
       expect(dayButton('2')).not.toBeDisabled();
       expect(dayButton('2')).toHaveClass('ts-day-cell--override');
@@ -131,7 +131,7 @@ describe('TimesheetDaysColumn Bileşeni', () => {
     });
 
     it('açık dönemde admin hücresi override sınıfı almamalı', () => {
-      render(<TimesheetDaysColumn {...defaultProps} isAdmin />);
+      render(<TimesheetDaysColumn {...defaultProps} role="ADMIN" />);
       expect(dayButton('2')).not.toHaveClass('ts-day-cell--override');
     });
 
@@ -147,16 +147,53 @@ describe('TimesheetDaysColumn Bileşeni', () => {
     });
 
     it('açık hücrede title olmamalı (özel ipucu kullanılır)', () => {
-      render(<TimesheetDaysColumn {...defaultProps} isLocked isAdmin />);
+      render(<TimesheetDaysColumn {...defaultProps} isLocked role="ADMIN" />);
       expect(dayButton('1')).not.toHaveAttribute('title');
     });
 
     // Özel ipucu 400 ms gecikmeyle açılır; findByText bekler
     it('admin kilitli dönemde ipucunda yönetici notunu görmeli', async () => {
-      render(<TimesheetDaysColumn {...defaultProps} isLocked isAdmin />);
+      render(<TimesheetDaysColumn {...defaultProps} isLocked role="ADMIN" />);
 
       fireEvent.mouseEnter(dayButton('1'));
       expect(await screen.findByText('Dönem kilitli — yönetici olarak düzenleyebilirsiniz.')).toBeInTheDocument();
+    });
+  });
+
+  // ─── Birim Yöneticisi (OFFICIAL) — yalnızca görüntüler ─────────────────
+  describe('Birim Yöneticisi (salt okunur)', () => {
+    const dayButton = (label: string) => screen.getByText(label).closest('button') as HTMLButtonElement;
+
+    it('hücreler tıklanmaz, kırmızı kilit görünümü almaz ve işaret okunur kalır', async () => {
+      const mockOnClick = vi.fn();
+      render(<TimesheetDaysColumn {...defaultProps} role="OFFICIAL" onDayClick={mockOnClick} />);
+
+      // disabled değil (tarih ipucu çalışsın) ama erişilebilirlik için devre dışı bildirilir
+      expect(dayButton('2')).not.toBeDisabled();
+      expect(dayButton('2')).toHaveAttribute('aria-disabled', 'true');
+      expect(dayButton('2')).toHaveClass('ts-day-cell--readonly');
+      expect(dayButton('2')).not.toHaveAttribute('title');
+      expect(screen.getByText('X')).toBeInTheDocument();
+
+      await userEvent.click(dayButton('2'));
+      expect(mockOnClick).not.toHaveBeenCalled();
+    });
+
+    it('sağ tık işaret menüsünü açmaz', () => {
+      render(<TimesheetDaysColumn {...defaultProps} role="OFFICIAL" />);
+
+      fireEvent.contextMenu(dayButton('2'));
+
+      expect(screen.queryByText('R')).not.toBeInTheDocument();
+    });
+
+    it('tarih ipucu açılır, ama hücre başına kilit notu gösterilmez', async () => {
+      render(<TimesheetDaysColumn {...defaultProps} role="OFFICIAL" isLocked />);
+
+      fireEvent.mouseEnter(dayButton('1'));
+
+      expect(await screen.findByText(/1 Mayıs .* 2024/)).toBeInTheDocument();
+      expect(screen.queryByText('Bu dönem kilitlenmiş, değişiklik yapılamaz.')).not.toBeInTheDocument();
     });
   });
 });

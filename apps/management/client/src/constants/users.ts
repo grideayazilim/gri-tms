@@ -1,19 +1,30 @@
-import { USER_ROLE, USER_STATUS } from '@timesheet/shared';
+import { USER_ROLE, USER_ROLE_LABELS, USER_STATUS } from '@timesheet/shared';
 import type { UserRole, UserStatus } from '@timesheet/shared';
 
-/** Rol görsel konfigürasyonu — pill renkleri ve etiketleri */
+/** Rol görsel konfigürasyonu — pill renkleri ve etiketleri.
+ *  Etiketler ortak paketten gelir; burada yalnızca görünüm durur.
+ *  description: admin rol seçerken rolün ne yaptığını görsün diye (yalnızca yönetim ekranı). */
 export const USER_ROLES = {
     [USER_ROLE.ADMIN]: { 
         code: USER_ROLE.ADMIN, 
-        label: 'Admin', 
+        label: USER_ROLE_LABELS.ADMIN, 
         bg: 'rgba(139,92,246,0.12)', 
-        color: '#7c3aed' 
+        color: '#7c3aed',
+        description: null,
     },
     [USER_ROLE.RESPONSIBLE]: { 
         code: USER_ROLE.RESPONSIBLE, 
-        label: 'Birim Sorumlusu', 
+        label: USER_ROLE_LABELS.RESPONSIBLE, 
         bg: 'rgba(59,130,246,0.12)', 
-        color: '#2563eb' 
+        color: '#2563eb',
+        description: null,
+    },
+    [USER_ROLE.OFFICIAL]: {
+        code: USER_ROLE.OFFICIAL,
+        label: USER_ROLE_LABELS.OFFICIAL,
+        bg: 'rgba(20,184,166,0.12)',
+        color: '#0d9488',
+        description: 'Birim puantajını görüntüler, kayıt girişi yapmaz.',
     },
 } as const;
 
@@ -49,7 +60,8 @@ export const getRoleConfig = (role: UserRole | string | null | undefined) =>
         code: role ?? 'unknown', 
         label: role ?? '-', 
         bg: 'rgba(107,114,128,0.12)', 
-        color: '#4b5563' 
+        color: '#4b5563',
+        description: null,
     };
 
 /** Durum koduna göre görsel konfigürasyonu döndürür */

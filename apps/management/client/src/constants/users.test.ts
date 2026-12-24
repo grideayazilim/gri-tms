@@ -12,6 +12,13 @@ describe('getRoleConfig', () => {
     expect(config).toBe(USER_ROLES['RESPONSIBLE']);
   });
 
+  it('OFFICIAL rolu kurumsal adı ve yönetim açıklamasıyla donmeli', () => {
+    const config = getRoleConfig('OFFICIAL');
+    expect(config).toBe(USER_ROLES['OFFICIAL']);
+    expect(config.label).toBe('Birim Yöneticisi');
+    expect(config.description).toBe('Birim puantajını görüntüler, kayıt girişi yapmaz.');
+  });
+
   it('null icin varsayilan konfigurasyon donmeli', () => {
     const config = getRoleConfig(null);
     expect(config.code).toBe('unknown');

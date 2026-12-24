@@ -74,7 +74,10 @@ yaptıysan sunucuyu typecheck/test etmeden önce `npm run build:shared` çalış
 
 - **İşaretler:** `X` Geldi (tek ücretli işaret, `PAID_CODES`), `İ` İzinli, `R` Raporlu,
   `RT` Resmi Tatil, `DT` Devlet Tatili. `İ` Türkçe büyük İ'dir.
-- **Roller:** `ADMIN` her şeyi görür; `RESPONSIBLE` yalnızca kendi birimini.
+- **Roller:** `ADMIN` her şeyi görür; `RESPONSIBLE` (Birim Sorumlusu) yalnızca kendi birimini;
+  `OFFICIAL` (Birim Yöneticisi) kendi birimini yalnızca görür, puantaja yazamaz. Rol yetkileri
+  `shared/src/rules/roleRules.ts`'de, ekran adları `USER_ROLE_LABELS`'ta; yeni kontrolde
+  `role === ...` yerine bunları kullan. Ekranda kurumsal adlar kullanılır ("izleyici" gibi değil).
 - **Dönem** = bir ay. Ay bittikten sonra **3 gün** açık kalır, 4. gün 00:00'da gece
   bakımı kilitler (`server/src/utils/periodWindow.ts`, `cronJobs.ts`). Sunucu açılışında
   da kilitler yeniden hesaplanır.

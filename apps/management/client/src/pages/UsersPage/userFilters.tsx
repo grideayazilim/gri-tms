@@ -1,4 +1,4 @@
-import { USER_ROLE, USER_STATUS } from '@timesheet/shared';
+import { USER_ROLE_LIST, USER_ROLE_LABELS, USER_STATUS } from '@timesheet/shared';
 import type { FilterField } from '../../hooks/data/useFilter';
 
 export const userFilterConfig = (
@@ -26,10 +26,7 @@ export const userFilterConfig = (
     apiParam: 'role',
     label: 'Rol',
     type: 'select',
-    options: [
-      { value: USER_ROLE.ADMIN, label: 'Admin' },
-      { value: USER_ROLE.RESPONSIBLE, label: 'Sorumlu' },
-    ],
+    options: USER_ROLE_LIST.map((role) => ({ value: role, label: USER_ROLE_LABELS[role] })),
     defaultOption: 'Tüm Roller',
   },
   {

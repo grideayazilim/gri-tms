@@ -53,6 +53,15 @@ export const RESPONSIBLE_USER = {
   password: 'kuzey_ik',
 } as const;
 
+/**
+ * Birim Yöneticisi (OFFICIAL) — Birim Sorumlusuyla aynı birimi yalnızca görüntüler
+ * (seeder-demo.ts ile `<sorumlu>_yonetici` adıyla oluşturulur). Şifre = kullanıcı adı
+ */
+export const OFFICIAL_USER = {
+  username: 'kuzey_ik_yonetici',
+  password: 'kuzey_ik_yonetici',
+} as const;
+
 /** Test personeli bilgileri — yeni çalışan ekleme testlerinde kullanılır */
 export const TEST_EMPLOYEE = {
   tcNo: '12345678901',

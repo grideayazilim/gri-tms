@@ -259,7 +259,8 @@ export { lookupUnitNames, lookupLocationNames } from './locationRepo.js';
 /**
  * Verilen birimlerin sorumlu kullanıcıları. Süresi dolmuş hesaplar da
  * döner: geçmişte giriş yapmış olabilirler. Onay bekleyenler hiç giriş
- * yapamadığı için dahil edilmez.
+ * yapamadığı için dahil edilmez. Birim Yöneticileri bilerek dışarıda:
+ * puantaja yazamadıkları için bir kaydın girişinden sorumlu olamazlar.
  */
 export async function getResponsiblesByUnitIds(
   executor: DbExecutor,

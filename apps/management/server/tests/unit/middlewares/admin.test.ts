@@ -32,6 +32,14 @@ describe('adminMiddleware', () => {
     }
   })
 
+  it('OFFICIAL rolü ile AppError (403) fırlatır', () => {
+    const req = mockReq({ user: makeUser({ role: 'OFFICIAL' }) })
+    const next = vi.fn()
+
+    expect(() => adminMiddleware(req, mockRes(), next)).toThrow(expect.objectContaining({ status: 403 }))
+    expect(next).not.toHaveBeenCalled()
+  })
+
   it('req.user yok ise AppError (403) fırlatır', () => {
     const req = mockReq({ user: undefined })
     const res = mockRes()

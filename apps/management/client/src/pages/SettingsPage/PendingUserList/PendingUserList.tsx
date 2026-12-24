@@ -3,7 +3,7 @@
    Yeni kayıt olan ve henüz admin onayı almamış kullanıcıları listeler.
    ======================================================================== */
 import { FiCheck, FiX } from 'react-icons/fi';
-import { USER_ROLE } from '@timesheet/shared';
+import { USER_ROLE, USER_ROLE_LABELS, isUnitScopedRole } from '@timesheet/shared';
 import './PendingUserList.scss';
 
 
@@ -31,8 +31,8 @@ const PendingUserList = ({ pendingUsers, onApprove, onReject }: PendingUserListP
                   {/* Kullanıcının rolüne göre bağlı olduğu Yerleşke/Birim bilgisini gösterir */}
                   {user.role === USER_ROLE.ADMIN
                    ? 'Yönetici'
-                   : user.role === USER_ROLE.RESPONSIBLE
-                     ? `Birim Sorumlusu${user.unit?.location?.name ? ` — ${user.unit.location.name}` : ''}${user.unit?.name ? ` / ${user.unit.name}` : ''}`
+                   : user.role && isUnitScopedRole(user.role)
+                     ? `${USER_ROLE_LABELS[user.role]}${user.unit?.location?.name ? ` — ${user.unit.location.name}` : ''}${user.unit?.name ? ` / ${user.unit.name}` : ''}`
                      : user.role ?? ''}
                </div>
              </div>

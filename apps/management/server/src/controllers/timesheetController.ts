@@ -8,11 +8,11 @@ import { formatPeriodLabel } from '../utils/dateUtils.js';
 import { clock } from '../utils/clock.js';
 import { createAuditLog, buildActor, truncateChanges } from '../utils/auditLogger.js';
 import {
-  AUDIT_ACTION, AUDIT_ENTITY_TYPE, PAID_CODES, USER_ROLE,
+  AUDIT_ACTION, AUDIT_ENTITY_TYPE, PAID_CODES, isAdminRole,
   addDays, getWeekStart, getWeekEnd, getDayEditability, findWeeklyLimitIncreases,
   formatWeekRangeLabel, describeWeekUsage, DAY_LOCK_REASON,
 } from '@timesheet/shared';
-import type { MarkerCode, TimesheetSaveType, TimesheetRuleContext, DayMark } from '@timesheet/shared';
+import type { MarkerCode, TimesheetSaveType, TimesheetRuleContext, DayMark, UserRole } from '@timesheet/shared';
 import { asyncHandler } from '../middlewares/asyncHandler.js';
 import { badRequest, forbidden, notFound, locked } from '../utils/AppError.js';
 import { buildPagination } from '../utils/pagination.js';
@@ -138,7 +138,8 @@ export const getTimesheets = asyncHandler(async (req: Request, res: Response) =>
 
   const { month, year, status, search, unitId, locationId, pageNum, limitNum, offset } = parseTimesheetQuery(req.query);
 
-  if (user.role === USER_ROLE.RESPONSIBLE) {
+  // Admin dışındaki roller (Birim Sorumlusu, Birim Yöneticisi) başka birimi sorgulayamaz
+  if (!isAdminRole(user.role)) {
     if ((unitId && unitId !== user.unitId) || (locationId && locationId !== user.locationId)) {
       throw forbidden('Bu birim veya yerleşkeye erişim yetkiniz yok');
     }
@@ -207,8 +208,10 @@ type EmployeeInfo = { id: string; unitId: string; firstName: string; lastName: s
  *    dönemin puantajına kaydedilebiliyor ve haftalık sayımı bozuyordu.
  *  - Gün gelecekte olmamalı (admin dahil). Kural ortak paketteki
  *    getDayEditability'den gelir; istemci hücreleri aynı fonksiyonla kapatır.
+ * Görüntüleme rolü (READ_ONLY_ROLE) buraya gelmez: route'taki
+ * timesheetEditorMiddleware onu istek başında 403 ile durdurur.
  */
-function assertDaysWritable(entries: TimesheetEntry[], period: PeriodRow, today: string, isAdmin: boolean): void {
+function assertDaysWritable(entries: TimesheetEntry[], period: PeriodRow, today: string, role: UserRole): void {
   const outOfRange = new Set<string>();
   const future = new Set<string>();
 
@@ -218,7 +221,7 @@ function assertDaysWritable(entries: TimesheetEntry[], period: PeriodRow, today:
         outOfRange.add(day);
         continue;
       }
-      const { editable, reason } = getDayEditability({ day, today, isPeriodLocked: period.isLocked, isAdmin });
+      const { editable, reason } = getDayEditability({ day, today, isPeriodLocked: period.isLocked, role });
       if (!editable && reason === DAY_LOCK_REASON.FUTURE_DAY) future.add(day);
       // PERIOD_LOCKED + düzenlenemez durum, dönem seviyesindeki kontrolde zaten reddedildi
     }
@@ -313,7 +316,7 @@ async function assertWeeklyLimit(
 export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unknown, TimesheetSaveType>(async (req, res) => {
   const user = req.user;
   if (!user) throw forbidden('Yetkisiz erişim');
-  const isAdmin = user.role === USER_ROLE.ADMIN;
+  const isAdmin = isAdminRole(user.role);
 
   const { periodId, timesheets: incomingTimesheets } = req.body;
   const scope = req.scope;
@@ -336,7 +339,7 @@ export const createOrUpdateTimesheets = asyncHandler<Record<string, string>, unk
     if (period.isLocked && !isAdmin) throw locked('Bu dönem kilitlenmiş. Puantaj girişi yapılamaz');
     const isLockedPeriodOverride = period.isLocked;
 
-    assertDaysWritable(timesheets, period, clock.todayISO(), isAdmin);
+    assertDaysWritable(timesheets, period, clock.todayISO(), user.role);
 
     // Önce çalışan satırlarını kilitle (bkz. lockEmployeesForSave), sonra bilgilerini çek
     const employeeIds = timesheets.map((t) => t.employeeId);

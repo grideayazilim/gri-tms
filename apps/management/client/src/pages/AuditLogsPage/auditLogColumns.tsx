@@ -2,6 +2,7 @@ import { getAuditActionCategoryConfig, getAuditActionMeta } from '@timesheet/sha
 import PopUpColumn from './PopUpColumn/PopUpColumn';
 import Pill from '../../components/DynamicTable/Pill/Pill';
 import { formatDate } from '../../utils/dateUtils';
+import { getRoleConfig } from '../../constants/users';
 import type { AuditLogItem } from '@timesheet/shared';
 import type { Column } from '../../components/DynamicTable/DynamicTable';
 import './AuditLogsPage.scss';
@@ -24,7 +25,8 @@ export const auditLogColumns: Column<AuditLogItem>[] = [
     header: 'İşlemi Yapan',
     render: (row) => {
       const username = row.actorUsername || '-';
-      const role = row.actorRole || 'Sistem';
+      // Rol kodu yerine Türkçe ad; sistem/cron işlemleri ve rolü olmayan kayıtlar "Sistem"
+      const role = row.actorRole && row.actorRole !== 'SYSTEM' ? getRoleConfig(row.actorRole).label : 'Sistem';
       return (
         <span>
           <strong>{username}</strong>

@@ -4,7 +4,7 @@
    ======================================================================== */
 import type { Request, Response, NextFunction } from 'express';
 
-import { USER_ROLE } from '@timesheet/shared';
+import { isAdminRole } from '@timesheet/shared';
 import { forbidden } from '../utils/AppError.js';
 
 
@@ -17,7 +17,7 @@ export function scopeMiddleware(req: Request, _res: Response, next: NextFunction
 
   // ADMIN rolü için Scope kontrolü: 
   // Eğer query parametresi varsa o birime kısıtlanır, yoksa tüm verilere (req.scope = null) erişir.
-  if (role === USER_ROLE.ADMIN) {
+  if (isAdminRole(role)) {
     const unitId = typeof req.query.unitId === 'string' ? req.query.unitId : null;
     const locationId = typeof req.query.locationId === 'string' ? req.query.locationId : null;
 
@@ -31,8 +31,9 @@ export function scopeMiddleware(req: Request, _res: Response, next: NextFunction
     return next();
   }
 
-  // RESPONSIBLE (Sorumlu) rolü için Scope kontrolü:
+  // Admin olmayan her rol (Birim Sorumlusu, Birim Yöneticisi) için Scope kontrolü:
   // Sadece kendi tanımlı olduğu Birim ve Yerleşke verilerine erişebilir.
+  // Bilinmeyen bir rol de buraya düşer: varsayılan en dar kapsamdır.
   const { unitId, locationId } = req.user;
   if (!unitId || !locationId) {
     throw forbidden('Hesabınıza tanımlı bir birim veya yerleşke yok. Lütfen yöneticinizle iletişime geçin.');

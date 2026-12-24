@@ -32,6 +32,19 @@ const responsiblePendingUser = {
   },
 };
 
+const officialPendingUser = {
+  id: 'u4',
+  username: 'bekleyen_yonetici',
+  role: 'OFFICIAL' as const,
+  status: 'PENDING' as const,
+  createdAt: '2026-12-01T09:00:00.000Z',
+  unit: {
+    id: 'unit-10',
+    name: 'Yazılım Birimi',
+    location: { id: 'loc-1', name: 'Merkez Yerleşke' },
+  },
+};
+
 const responsibleNoUnit = {
   id: 'u3',
   username: 'sorumlu_birimsiz',
@@ -103,6 +116,18 @@ describe('PendingUserList bileşeni', () => {
     );
 
     expect(screen.getByText('Birim Sorumlusu')).toBeInTheDocument();
+  });
+
+  it('Birim Yöneticisi başvurusunda kurumsal ad ve birim bilgisi göstermeli', () => {
+    render(
+      <PendingUserList
+        pendingUsers={[officialPendingUser]}
+        onApprove={mockOnApprove}
+        onReject={mockOnReject}
+      />,
+    );
+
+    expect(screen.getByText('Birim Yöneticisi — Merkez Yerleşke / Yazılım Birimi')).toBeInTheDocument();
   });
 
   it('Onayla butonuna basınca onApprove doğru id ile çağrılmalı', () => {

@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, memo, useMemo } from "react";
 import { format, parseISO } from "date-fns";
 import { tr } from "date-fns/locale";
-import { MARKER_LIST, MARKERS, getDayEditability, type MarkerCode } from "@timesheet/shared";
+import { MARKER_LIST, MARKERS, DAY_LOCK_REASON, getDayEditability, type MarkerCode, type UserRole } from "@timesheet/shared";
 import type { TimesheetUIRow } from "../../../hooks/data/useTimesheets";
 import { DAY_LOCK_MESSAGES, ADMIN_OVERRIDE_CELL_MESSAGE } from "../../../constants/timesheet";
 import "./TimesheetDaysColumn.scss";
@@ -29,8 +29,10 @@ const OTHER_MARKERS = MARKER_LIST.filter((m) => m.code !== MARKERS.X.code);
  *  - open:     düzenlenebilir
  *  - blocked:  düzenlenemez (gelecek gün, sorumlu için kilitli dönem) — koyu kırmızı
  *  - override: kilitli dönem ama admin düzenleyebilir — saydam kırmızı
+ *  - readonly: görüntüleme rolü (Birim Yöneticisi) — normal görünür, tıklanmaz.
+ *    Kırmızı kullanılmaz: tüm tablo "kilitli" görünür ve veri okunmaz hale gelirdi.
  */
-type CellLockState = "open" | "blocked" | "override";
+type CellLockState = "open" | "blocked" | "override" | "readonly";
 
 interface TimesheetDaysColumnProps {
   row: TimesheetUIRow;
@@ -42,7 +44,7 @@ interface TimesheetDaysColumnProps {
   isLocked: boolean;
   /** Sunucunun bugünü; bilinmiyorsa (null) bütün günler kapalı sayılır. */
   today: string | null;
-  isAdmin: boolean;
+  role: UserRole;
 }
 
 // ─── Alt Hücre Bileşeni (Memoized) ─────────────────────────────────────────────
@@ -85,6 +87,10 @@ const TimesheetDayCell = memo(({
 }: TimesheetDayCellProps) => {
   const dirty = value !== originalValue;
   const isDisabled = lockState === "blocked" || isHoliday;
+  /* Salt okunur hücre `disabled` yapılmaz: tarayıcı disabled butona fare olayı
+     iletmediği için tarih ipucu açılmazdı. Etkileşim burada kesilir. */
+  const isReadOnly = lockState === "readonly";
+  const blocksInput = isDisabled || isReadOnly;
 
   return (
     <button
@@ -95,15 +101,17 @@ const TimesheetDayCell = memo(({
         isWeekend ? "ts-day-cell--weekend" : "",
         dirty ? "ts-day-cell--dirty" : "",
         lockState === "override" && !isDisabled ? "ts-day-cell--override" : "",
+        isReadOnly && !isDisabled ? "ts-day-cell--readonly" : "",
       ].filter(Boolean).join(" ")}
       onMouseEnter={(e) => onMouseEnter(e, dateStr)}
       onMouseLeave={onMouseLeave}
-      onClick={() => onClick(dateStr)}
-      onContextMenu={(e) => onContextMenu(e, dateStr, isDisabled)}
-      onTouchStart={(e) => onTouchStart(e, dateStr, isDisabled)}
+      onClick={() => { if (!isReadOnly) onClick(dateStr); }}
+      onContextMenu={(e) => onContextMenu(e, dateStr, blocksInput)}
+      onTouchStart={(e) => onTouchStart(e, dateStr, blocksInput)}
       onTouchEnd={onTouchEnd}
       onTouchMove={onTouchMove}
       disabled={isDisabled}
+      aria-disabled={isReadOnly || undefined}
       /* Tarayıcılar disabled butona fare olayı iletmez; özel ipucu burada
          açılamadığı için kilit nedeni tarayıcının kendi ipucuyla gösterilir */
       title={lockState === "blocked" && lockMessage ? lockMessage : undefined}
@@ -130,7 +138,7 @@ const TimesheetDaysColumn = memo(({
   isPublicHoliday,
   isLocked,
   today,
-  isAdmin,
+  role,
 }: TimesheetDaysColumnProps) => {
   const [contextMenu, setContextMenu] = useState<{ day: string, centerX: number, y: number, showDate: boolean } | null>(null);
   const [menuClosing, setMenuClosing] = useState(false);
@@ -208,14 +216,20 @@ const TimesheetDaysColumn = memo(({
         // Bugün bilinmiyorsa her gün gelecek sayılır: bilinmeyen durumda kapalı
         today: today ?? "",
         isPeriodLocked: isLocked,
-        isAdmin,
+        role,
       });
-      const lockState: CellLockState = !editability.editable
-        ? "blocked"
-        : editability.isAdminOverride ? "override" : "open";
-      const lockMessage = editability.isAdminOverride
-        ? ADMIN_OVERRIDE_CELL_MESSAGE
-        : editability.reason ? DAY_LOCK_MESSAGES[editability.reason] : null;
+      const isReadOnly = editability.reason === DAY_LOCK_REASON.READ_ONLY_ROLE;
+      const lockState: CellLockState = isReadOnly
+        ? "readonly"
+        : !editability.editable
+          ? "blocked"
+          : editability.isAdminOverride ? "override" : "open";
+      // Salt okunurda hücre başına not gösterilmez; neden tablonun üstündeki bantta yazar
+      const lockMessage = isReadOnly
+        ? null
+        : editability.isAdminOverride
+          ? ADMIN_OVERRIDE_CELL_MESSAGE
+          : editability.reason ? DAY_LOCK_MESSAGES[editability.reason] : null;
 
       return {
         dateStr,
@@ -226,7 +240,7 @@ const TimesheetDaysColumn = memo(({
         lockMessage,
       };
     });
-  }, [periodDays, isPublicHoliday, today, isLocked, isAdmin]);
+  }, [periodDays, isPublicHoliday, today, isLocked, role]);
 
   // Açık hücrelerin ipucunda tarihin altında kilit notunu göstermek için (admin)
   const lockMessageByDay = useMemo(

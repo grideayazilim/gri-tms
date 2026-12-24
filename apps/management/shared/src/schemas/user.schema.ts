@@ -4,7 +4,8 @@
    ============================================ */
 import { z } from 'zod';
 
-import { USER_ROLE_LIST, USER_ROLE, USER_STATUS_LIST } from '../constants/userConstants';
+import { USER_ROLE_LIST, USER_ROLE_LABELS, USER_STATUS_LIST } from '../constants/userConstants';
+import { isUnitScopedRole } from '../rules/roleRules';
 import { passwordPolicy } from './auth.schema';
 
 // Admin Panelinden Kullanıcı Güncelleme: Rol, Tarih ve Yerleşke/Birim kontrolleri
@@ -22,28 +23,29 @@ export const userEditSchema = z.object({
     // max(128): bcrypt DoS koruması. Kural gövdesi ortak passwordPolicy'den gelir.
     forceNewPassword: passwordPolicy.optional(),
 }).superRefine((val, ctx) => {
-    // Birim Sorumlusu (RESPONSIBLE) için ek kısıtlamalar:
+    // Birime bağlı roller (Birim Sorumlusu, Birim Yöneticisi) için ek kısıtlamalar:
     // Hesap süresi (expiryDate), Yerleşke ve Birim tanımlı olmalıdır.
-    if (val.role === USER_ROLE.RESPONSIBLE) {
+    if (val.role !== undefined && isUnitScopedRole(val.role)) {
+        const roleLabel = USER_ROLE_LABELS[val.role];
 
         if (!val.expiryDate) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                message: 'Birim sorumlusu için geçerlilik tarihi zorunludur',
+                message: `${roleLabel} için geçerlilik tarihi zorunludur`,
                 path: ['expiryDate'],
             });
         }
         if (!val.locationId) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                message: 'Birim sorumlusu için yerleşke seçimi zorunludur',
+                message: `${roleLabel} için yerleşke seçimi zorunludur`,
                 path: ['locationId'],
             });
         }
         if (!val.unitId) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                message: 'Birim sorumlusu için birim seçimi zorunludur',
+                message: `${roleLabel} için birim seçimi zorunludur`,
                 path: ['unitId'],
             });
         }

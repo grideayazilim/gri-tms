@@ -50,7 +50,7 @@ export interface TestUser {
   id: string
   username: string
   password: string
-  role: 'ADMIN' | 'RESPONSIBLE'
+  role: 'ADMIN' | 'RESPONSIBLE' | 'OFFICIAL'
   token: string      // Hazır JWT access token
   cookie: string     // Cookie header'ı için formatlanmış string
 }
@@ -89,24 +89,29 @@ export async function createAdminUser(overrides: { username?: string; password?:
 }
 
 /**
- * Test RESPONSIBLE kullanıcısı oluşturur (birim sorumlusu).
- * locationId ve unitId zorunlu.
+ * Birime bağlı test kullanıcısı (Birim Sorumlusu ya da Birim Yöneticisi) oluşturur.
+ * locationId ve unitId zorunlu. İki rol yalnızca yazma yetkisinde ayrıştığı
+ * için tek gövde kullanılır.
  */
-export async function createResponsibleUser(locationId: string, unitId: string, overrides: { username?: string } = {}): Promise<TestUser> {
-  const username = overrides.username ?? `resp_${faker.string.alphanumeric(6)}`
+async function createUnitScopedUser(
+  role: 'RESPONSIBLE' | 'OFFICIAL',
+  locationId: string,
+  unitId: string,
+  username: string,
+): Promise<TestUser> {
   const password = 'Test@1234567'
   const passwordHash = await bcrypt.hash(password, 10)
 
   const [user] = await db.insert(users).values({
     username,
     passwordHash,
-    role: 'RESPONSIBLE',
+    role,
     status: 'ACTIVE',
     locationId,
     unitId,
   }).returning()
 
-  if (!user) throw new Error('Responsible kullanıcı oluşturulamadı')
+  if (!user) throw new Error(`${role} kullanıcı oluşturulamadı`)
 
   const token = generateAccessToken({
     id: user.id,
@@ -119,7 +124,17 @@ export async function createResponsibleUser(locationId: string, unitId: string, 
   })
   const cookie = `accessToken=${token}`
 
-  return { id: user.id, username, password, role: 'RESPONSIBLE', token, cookie }
+  return { id: user.id, username, password, role, token, cookie }
+}
+
+/** Test RESPONSIBLE kullanıcısı oluşturur (birim sorumlusu). */
+export async function createResponsibleUser(locationId: string, unitId: string, overrides: { username?: string } = {}): Promise<TestUser> {
+  return createUnitScopedUser('RESPONSIBLE', locationId, unitId, overrides.username ?? `resp_${faker.string.alphanumeric(6)}`)
+}
+
+/** Test OFFICIAL kullanıcısı oluşturur (Birim Yöneticisi — yalnızca görüntüler). */
+export async function createOfficialUser(locationId: string, unitId: string, overrides: { username?: string } = {}): Promise<TestUser> {
+  return createUnitScopedUser('OFFICIAL', locationId, unitId, overrides.username ?? `official_${faker.string.alphanumeric(6)}`)
 }
 
 /* ─── Lokasyon & Birim Yardımcıları ───────────────────────────────── */

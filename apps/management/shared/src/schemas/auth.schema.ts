@@ -4,7 +4,8 @@
    ============================================ */
 import { z } from 'zod';
 
-import { USER_ROLE_LIST, USER_ROLE } from '../constants/userConstants';
+import { USER_ROLE_LIST } from '../constants/userConstants';
+import { isUnitScopedRole } from '../rules/roleRules';
 
 /* ── Şifre politikası ────────────────────────────────────────────────
    Minimum 10 karakter, sadece rakam olamaz, yaygın şifreler yasak.
@@ -56,9 +57,9 @@ export const signUpSchema = z.object({
     locationId: z.string().uuid('Geçersiz yerleşke ID formatı').optional().nullable(),
     unitId: z.string().uuid('Geçersiz birim ID formatı').optional().nullable(),
 }).superRefine((val, ctx) => {
-    // Sorumlu (RESPONSIBLE) rolü için Yerleşke ve Birim seçimi zorunludur.
+    // Birime bağlı roller (Birim Sorumlusu, Birim Yöneticisi) için Yerleşke ve Birim seçimi zorunludur.
     // ADMIN rolünde bu alanlar boş (null) bırakılabilir.
-    if (val.role === USER_ROLE.RESPONSIBLE) {
+    if (isUnitScopedRole(val.role)) {
 
         if (!val.locationId) {
             ctx.addIssue({

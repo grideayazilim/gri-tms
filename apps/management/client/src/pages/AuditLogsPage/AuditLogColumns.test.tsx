@@ -37,7 +37,7 @@ describe('auditLogColumns (İşlem Kayıtları Tablo Sütunları)', () => {
 
     const { container } = render(col.render(mockRow) as React.ReactElement);
     expect(container).toHaveTextContent('admin_test');
-    expect(container).toHaveTextContent('(ADMIN)');
+    expect(container).toHaveTextContent('(Admin)');
   });
 
   it('İşlem Özeti sütunu (index 2) PopUpColumn render etmeli (hasDetails === true)', () => {
@@ -75,6 +75,19 @@ describe('auditLogColumns (İşlem Kayıtları Tablo Sütunları)', () => {
     const { container } = render(col.render(rowWithoutActor) as React.ReactElement);
     expect(container).toHaveTextContent('-');
     expect(container).toHaveTextContent('(Sistem)');
+  });
+
+  it('İşlemi Yapan sütunu — rol kodu yerine kurumsal ad, SYSTEM için "Sistem" gösterilmeli', () => {
+    const col = auditLogColumns[1];
+    if (!col || !col.render) throw new Error('Render fonksiyonu yok');
+
+    const official = render(col.render({ ...mockRow, actorRole: 'OFFICIAL' }) as React.ReactElement);
+    expect(official.container).toHaveTextContent('(Birim Yöneticisi)');
+    expect(official.container).not.toHaveTextContent('OFFICIAL');
+    official.unmount();
+
+    const system = render(col.render({ ...mockRow, actorRole: 'SYSTEM' }) as React.ReactElement);
+    expect(system.container).toHaveTextContent('(Sistem)');
   });
 
   it('Ozet sutunu — entityLabel yoksa yayilmamali', () => {

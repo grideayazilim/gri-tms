@@ -40,6 +40,6 @@ paths:
   Cron, `settingsRepo.upsertPeriod` ve seeder aynı fonksiyonu kullanır; yeni yerde de onu kullan.
 
 ## Puantaj kaydetme sırası (`timesheetController`)
-Dönem var mı → kilit (sorumlu 423, admin geçer) → günler dönem içinde ve gelecekte değil mi
+Yazma yetkisi (route'ta `timesheetEditorMiddleware`, Birim Yöneticisi 403) → dönem var mı → kilit (sorumlu 423, admin geçer) → günler dönem içinde ve gelecekte değil mi
 → çalışan kilidi + kapsam → haftalık sınır (yalnız artan ihlal) → diff ile upsert/sil → denetim kaydı.
 Yeni bir kural eklerken bu sıraya yerleştir ve hata mesajını somut yaz.

@@ -39,28 +39,38 @@ describe('getDayEditability', () => {
   const today = '2026-12-21'
 
   it('bugün ve geçmiş açık dönemde düzenlenebilir', () => {
-    expect(getDayEditability({ day: today, today, isPeriodLocked: false, isAdmin: false }))
+    expect(getDayEditability({ day: today, today, isPeriodLocked: false, role: 'RESPONSIBLE' }))
       .toEqual({ editable: true, reason: null, isAdminOverride: false })
-    expect(getDayEditability({ day: '2026-12-01', today, isPeriodLocked: false, isAdmin: false }).editable).toBe(true)
+    expect(getDayEditability({ day: '2026-12-01', today, isPeriodLocked: false, role: 'RESPONSIBLE' }).editable).toBe(true)
   })
 
   it('gelecek gün herkes için kapalıdır — admin dahil', () => {
-    for (const isAdmin of [false, true]) {
+    for (const role of ['RESPONSIBLE', 'ADMIN'] as const) {
       for (const isPeriodLocked of [false, true]) {
-        expect(getDayEditability({ day: '2026-12-22', today, isPeriodLocked, isAdmin }))
+        expect(getDayEditability({ day: '2026-12-22', today, isPeriodLocked, role }))
           .toEqual({ editable: false, reason: DAY_LOCK_REASON.FUTURE_DAY, isAdminOverride: false })
       }
     }
   })
 
   it('kilitli dönem sorumlu için kapalıdır', () => {
-    expect(getDayEditability({ day: '2026-11-10', today, isPeriodLocked: true, isAdmin: false }))
+    expect(getDayEditability({ day: '2026-11-10', today, isPeriodLocked: true, role: 'RESPONSIBLE' }))
       .toEqual({ editable: false, reason: DAY_LOCK_REASON.PERIOD_LOCKED, isAdminOverride: false })
   })
 
   it('kilitli dönemde admin düzenleyebilir ve bu işaretlenir', () => {
-    expect(getDayEditability({ day: '2026-11-10', today, isPeriodLocked: true, isAdmin: true }))
+    expect(getDayEditability({ day: '2026-11-10', today, isPeriodLocked: true, role: 'ADMIN' }))
       .toEqual({ editable: true, reason: DAY_LOCK_REASON.PERIOD_LOCKED, isAdminOverride: true })
+  })
+
+  it('Birim Yöneticisi hiçbir günü düzenleyemez — açık dönemde bugün dahil', () => {
+    const readOnly = { editable: false, reason: DAY_LOCK_REASON.READ_ONLY_ROLE, isAdminOverride: false }
+    // Gelecek gün ve kilitli dönemde de neden aynı kalır: bu rol için asıl engel yetkidir
+    for (const day of ['2026-12-01', today, '2026-12-22']) {
+      for (const isPeriodLocked of [false, true]) {
+        expect(getDayEditability({ day, today, isPeriodLocked, role: 'OFFICIAL' })).toEqual(readOnly)
+      }
+    }
   })
 })
 

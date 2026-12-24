@@ -5,6 +5,7 @@
 import TimesheetDaysColumn from "../../components/DynamicTable/TimesheetDaysColumn/TimesheetDaysColumn";
 import type { Column } from "../../components/DynamicTable/DynamicTable";
 import type { MarkerCode, TimesheetUIRow } from "../../hooks/data/useTimesheets";
+import type { UserRole } from "@timesheet/shared";
 
 export type { TimesheetUIRow };
 
@@ -14,7 +15,7 @@ export const timesheetColumns = (
   originalSnapshot: Map<string, TimesheetUIRow>,
   isPublicHoliday: ((dateStr: string) => boolean) | undefined,
   today: string | null,
-  isAdmin: boolean,
+  role: UserRole,
 ): Column<TimesheetUIRow>[] => [
     { header: "TC No", accessor: "tc", width: "120px" },
     { header: "Ad Soyad", accessor: "name", width: "150px" },
@@ -32,7 +33,7 @@ export const timesheetColumns = (
             isPublicHoliday={isPublicHoliday}
             isLocked={row.isLocked}
             today={today}
-            isAdmin={isAdmin}
+            role={role}
           />
         );
       },

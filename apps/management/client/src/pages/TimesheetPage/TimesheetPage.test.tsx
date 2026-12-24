@@ -6,6 +6,7 @@ import { ModalProvider } from '../../components/Modal/ModalContext';
 import * as useTimesheetsModule from '../../hooks/data/useTimesheets';
 import { useAuth } from '../../context/AuthContext';
 import { usePublicHolidays } from '../../hooks/data/usePublicHolidays';
+import { READ_ONLY_ROLE_MESSAGE } from '../../constants/timesheet';
 
 /*
   TimesheetPage Entegrasyon Testleri - Stable Edition
@@ -111,6 +112,7 @@ const makeRow = (overrides: Record<string, unknown> = {}) => ({
 
 const adminAuth = { user: { username: 'admin', role: 'ADMIN' }, isAdmin: true };
 const responsibleAuth = { user: { username: 'sorumlu', role: 'RESPONSIBLE', locationId: '1', unitId: '1' }, isAdmin: false };
+const officialAuth = { user: { username: 'yonetici', role: 'OFFICIAL', locationId: '1', unitId: '1' }, isAdmin: false };
 
 const defaultTimesheetMock = {
   timesheets: [makeRow()],
@@ -131,7 +133,7 @@ const defaultTimesheetMock = {
 type TimesheetsHook = ReturnType<typeof useTimesheetsModule.useTimesheets>;
 const mockTimesheetsHook = (overrides: Record<string, unknown> = {}) =>
   vi.mocked(useTimesheetsModule.useTimesheets).mockReturnValue({ ...defaultTimesheetMock, ...overrides } as unknown as TimesheetsHook);
-const mockAuth = (auth: typeof adminAuth | typeof responsibleAuth) =>
+const mockAuth = (auth: typeof adminAuth | typeof responsibleAuth | typeof officialAuth) =>
   vi.mocked(useAuth).mockReturnValue(auth as unknown as ReturnType<typeof useAuth>);
 
 function renderTimesheetPage() {
@@ -372,6 +374,28 @@ describe('TimesheetPage (Puantaj Yönetimi)', () => {
     await waitFor(() => {
       expect(mockSetTimesheets).toHaveBeenCalled();
     });
+  });
+
+  it('20. Case: Birim Yöneticisi kayıtları görmeli; kalıcı uyarı bandı ve kilit kutusu olmamalı', async () => {
+    mockAuth(officialAuth);
+
+    renderTimesheetPage();
+
+    expect(await screen.findByText('Ahmet Yılmaz')).toBeInTheDocument();
+    expect(screen.queryByText('Veri Girişini Kilitle')).not.toBeInTheDocument();
+    // Rolün amacı görüntülemek: sayfada ayrıca "kayıt giremezsiniz" yazısı çıkmaz
+    expect(screen.queryByText(READ_ONLY_ROLE_MESSAGE)).not.toBeInTheDocument();
+  });
+
+  it('21. Case: Birim Yöneticisi hücreye ulaşsa bile işaret konmamalı, nedeni uyarıda yazmalı', async () => {
+    mockAuth(officialAuth);
+
+    renderTimesheetPage();
+
+    fireEvent.click(await screen.findByText('01'));
+
+    await waitFor(() => expect(screen.getByText(READ_ONLY_ROLE_MESSAGE)).toBeInTheDocument());
+    expect(mockSetTimesheets).not.toHaveBeenCalled();
   });
 
   it('19. Case: Kural bağlamı yüklenmeden tıklama hiçbir şey yapmamalı', async () => {

@@ -3,7 +3,7 @@
    Sistemdeki kritik aksiyonları veritabanına loglar.
    Kullanım: createAuditLog(executor, { action, actor, entityType, ... })
    ======================================================================== */
-import { AUDIT_ENTITY_TYPE } from '@timesheet/shared';
+import { AUDIT_ENTITY_TYPE, USER_ROLE_LABELS, USER_ROLE_LIST } from '@timesheet/shared';
 import type { AuditAction, AuditEntityType, UserRole } from '@timesheet/shared';
 import type { Request } from 'express';
 import logger from './logger.js';
@@ -113,6 +113,13 @@ const fmtDate = (v: unknown): string => {
 
 const fmtActive = (v: unknown): string => (v == null ? '—' : v ? 'Aktif' : 'Pasif');
 
+// Rol kodu yerine kurumsal adı yazılır (ör. OFFICIAL → Birim Yöneticisi); bilinmeyen kod olduğu gibi kalır
+const fmtRole = (v: unknown): string => {
+  if (v == null || v === '') return '—';
+  const code = String(v);
+  return (USER_ROLE_LIST as readonly string[]).includes(code) ? USER_ROLE_LABELS[code as UserRole] : code;
+};
+
 const fmtMoney = (v: unknown): string => {
   if (v == null || v === '') return '—';
   const n = Number(v);
@@ -149,7 +156,7 @@ export const FIELD_MAPS: Partial<Record<AuditEntityType, Record<string, FieldCon
   },
   [AUDIT_ENTITY_TYPE.USER]: {
     username:    { label: 'Kullanıcı Adı',        format: fmtStr },
-    role:        { label: 'Rol',                  format: fmtStr },
+    role:        { label: 'Rol',                  format: fmtRole },
     status:      { label: 'Durum',                format: fmtStr },
     unitId:      { label: 'Birim',                format: fmtStr },
     locationId:  { label: 'Yerleşke',             format: fmtStr },

@@ -3,7 +3,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useSignupTree } from "../../hooks/data/useSignupTree";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { signUpSchema, PASSWORD_RULE_TEXT } from "@timesheet/shared";
+import { signUpSchema, PASSWORD_RULE_TEXT, USER_ROLE_LIST, USER_ROLE_LABELS, isUnitScopedRole } from "@timesheet/shared";
 import { useToast } from "../../components/ToastBar/useToast";
 import type { SignUpType } from "@timesheet/shared";
 
@@ -49,7 +49,8 @@ function SignUp({ onToggle }: SignUpProps) {
 
   const locationId = watch("locationId");
   const role = watch("role");
-  const isBirimSorumlusu = role === "RESPONSIBLE";
+  // Birime bağlı roller (Birim Sorumlusu, Birim Yöneticisi) yerleşke ve birim seçer
+  const needsUnit = role ? isUnitScopedRole(role) : false;
 
   // Sayfa ilk yüklendiğinde yerleşke + birim ağacını tek istekte çeker
   useEffect(() => {
@@ -75,14 +76,14 @@ function SignUp({ onToggle }: SignUpProps) {
     /**
      * ROL BAZLI KAYIT MANTIĞI:
      * - Eğer kullanıcı ADMIN ise: Herhangi bir yerleşke veya birime bağlı değildir (null).
-     * - Eğer kullanıcı RESPONSIBLE (Birim Sorumlusu) ise: Zorunlu olarak bir yerleşke ve birim seçmelidir.
+     * - Birime bağlı rollerde (Birim Sorumlusu, Birim Yöneticisi): Zorunlu olarak bir yerleşke ve birim seçilir.
      */
     const result = await authRegister({
       username: data.username,
       password: data.password,
       role: data.role,
-      unitId: data.role === "RESPONSIBLE" ? data.unitId : null,
-      locationId: data.role === "RESPONSIBLE" ? data.locationId : null,
+      unitId: isUnitScopedRole(data.role) ? data.unitId : null,
+      locationId: isUnitScopedRole(data.role) ? data.locationId : null,
     });
 
     if (result.success) {
@@ -117,8 +118,9 @@ function SignUp({ onToggle }: SignUpProps) {
               {...register('role')}
             >
               <option value="" disabled hidden></option>
-              <option value="ADMIN">Admin</option>
-              <option value="RESPONSIBLE">Birim Sorumlusu</option>
+              {USER_ROLE_LIST.map((r) => (
+                <option key={r} value={r}>{USER_ROLE_LABELS[r]}</option>
+              ))}
             </select>
             <label className="floating-group__label" htmlFor="role">
               Kullanıcı Türü
@@ -130,7 +132,7 @@ function SignUp({ onToggle }: SignUpProps) {
         </div>
 
         {/* 4. Yerleşke Seçimi */}
-        {isBirimSorumlusu && (
+        {needsUnit && (
           <div className="auth-page__field">
             <div className="floating-group">
               <select
@@ -156,7 +158,7 @@ function SignUp({ onToggle }: SignUpProps) {
         )}
 
         {/* 5. Birim Seçimi */}
-        {isBirimSorumlusu && (
+        {needsUnit && (
           <div className="auth-page__field">
             <div className="floating-group">
               <select

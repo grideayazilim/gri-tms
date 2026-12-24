@@ -37,7 +37,7 @@ vi.mock('../../../hooks/data/useLocationsAndUnits', () => ({
 type TestUser = {
   id: string;
   username: string;
-  role: 'ADMIN' | 'RESPONSIBLE';
+  role: 'ADMIN' | 'RESPONSIBLE' | 'OFFICIAL';
   isActive: boolean;
   expiryDate: string | null;
   unit: { id: number; name: string; location: { id: number; name: string } } | null;
@@ -114,6 +114,43 @@ describe('UserEditModal bileşeni', () => {
 
     const updateBtn = screen.getByText('Güncelle');
     expect(updateBtn).not.toBeDisabled();
+  });
+
+  it('rol listesinde kurumsal adlarla üç rol olmalı', () => {
+    renderModal(adminUser);
+    const options = Array.from((screen.getByLabelText('Rol') as HTMLSelectElement).options)
+      .filter((o) => o.value)
+      .map((o) => [o.value, o.textContent]);
+    expect(options).toEqual([
+      ['ADMIN', 'Admin'],
+      ['RESPONSIBLE', 'Birim Sorumlusu'],
+      ['OFFICIAL', 'Birim Yöneticisi'],
+    ]);
+  });
+
+  it('Birim Yöneticisi seçilince rolün ne yaptığı açıklanmalı; diğer rollerde açıklama olmamalı', () => {
+    renderModal(responsibleUser);
+    const hint = 'Birim puantajını görüntüler, kayıt girişi yapmaz.';
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Rol'), { target: { value: 'OFFICIAL' } });
+
+    expect(screen.getByText(hint)).toBeInTheDocument();
+  });
+
+  it('Birim Sorumlusu Birim Yöneticisine çevrilip kaydedilince birim bilgileriyle gönderilmeli', async () => {
+    const onSave = vi.fn();
+    renderModal(responsibleUser, vi.fn(), onSave);
+
+    fireEvent.change(screen.getByLabelText('Rol'), { target: { value: 'OFFICIAL' } });
+    fireEvent.click(screen.getByText('Güncelle'));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      role: 'OFFICIAL',
+      expiryDate: '2025-12-31',
+      locationId: '1',
+      unitId: '10',
+    })));
   });
 
   it('form submit edilince onSave çağrılmalı', async () => {

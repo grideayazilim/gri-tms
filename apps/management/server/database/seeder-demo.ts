@@ -246,12 +246,12 @@ const runDemoSeed = async () => {
     console.log('🗑️  Mevcut demo verileri temizleniyor...');
 
     await db.execute(sql`DELETE FROM app.employees;`);
-    await db.execute(sql`DELETE FROM app.users WHERE role = 'RESPONSIBLE';`);
+    await db.execute(sql`DELETE FROM app.users WHERE role IN ('RESPONSIBLE', 'OFFICIAL');`);
     await db.execute(sql`DELETE FROM app.units;`);
     await db.execute(sql`DELETE FROM app.locations;`);
 
     // ── 2. Yerleşkeleri ve Birimleri oluştur ─────────────────────────────────
-    console.log(`🏗️  ${DEMO_LOCATIONS.length} Yerleşke, ${DEMO_LOCATIONS.length * DEMO_UNITS.length} Birim ve Sorumluları oluşturuluyor...`);
+    console.log(`🏗️  ${DEMO_LOCATIONS.length} Yerleşke, ${DEMO_LOCATIONS.length * DEMO_UNITS.length} Birim, Sorumluları ve Yetkilileri oluşturuluyor...`);
 
     const createdUnits: Array<{ id: string; unitId: string }> = [];
 
@@ -283,6 +283,14 @@ const runDemoSeed = async () => {
         await db.execute(sql`
           INSERT INTO app.users (username, password_hash, role, status, location_id, unit_id, expiry_date)
           VALUES (${username}, ${passHash}, 'RESPONSIBLE', 'ACTIVE', ${locId}, ${unitId}, ${expiryDate});
+        `);
+
+        // Aynı birimin puantajını yalnızca görüntüleyen Birim Yöneticisi (ör. kuzey_ik_yonetici)
+        const officialUsername = `${username}_yonetici`;
+        const officialHash = await bcrypt.hash(officialUsername, 10);
+        await db.execute(sql`
+          INSERT INTO app.users (username, password_hash, role, status, location_id, unit_id, expiry_date)
+          VALUES (${officialUsername}, ${officialHash}, 'OFFICIAL', 'ACTIVE', ${locId}, ${unitId}, ${expiryDate});
         `);
       }
     }
@@ -473,6 +481,7 @@ const runDemoSeed = async () => {
     console.log(`   📍 ${DEMO_LOCATIONS.length} Yerleşke (büyük harfli)`);
     console.log(`   🏢 ${DEMO_LOCATIONS.length * DEMO_UNITS.length} Birim (büyük harfli)`);
     console.log(`   👤 ${DEMO_LOCATIONS.length * DEMO_UNITS.length} Birim Sorumlusu (şifreler kullanıcı adlarıyla birebir aynı)`);
+    console.log(`   👁️  ${DEMO_LOCATIONS.length * DEMO_UNITS.length} Birim Yöneticisi (<sorumlu>_yonetici, şifre = kullanıcı adı)`);
     console.log(`   👥 ${employees.length} Öğrenci (büyük harfli isimler, işe giriş: ${startDate})`);
     console.log(`   📅 ${periods.length} Periyod (${startDate} → ${endDate})`);
     console.log(`   📊 ${totalTimesheets} Puantaj kaydı`);

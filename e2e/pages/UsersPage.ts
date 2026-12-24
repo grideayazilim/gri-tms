@@ -45,14 +45,19 @@ export class UsersPage {
   }
 
   /** Tabloda belirli bir kullanıcıyı bul */
+  /* Satır, kullanıcı adının TAMAMIYLA eşleşen hücreye göre bulunur. Metin
+     parçasıyla aramak `kuzey_ik` için `kuzey_ik_yonetici` satırını da yakalar. */
+  private rowOf(username: string): Locator {
+    return this.tableRows.filter({ has: this.page.locator('td').getByText(username, { exact: true }) });
+  }
+
   async findUser(username: string): Promise<Locator> {
-    return this.tableRows.filter({ hasText: username });
+    return this.rowOf(username);
   }
 
   /** Kullanıcıyı düzenle */
   async editUser(username: string) {
-    const row = this.tableRows.filter({ hasText: username });
-    await row.locator('button').first().click();
+    await this.rowOf(username).locator('button').first().click();
   }
 
   /** Kullanıcıyı sil */

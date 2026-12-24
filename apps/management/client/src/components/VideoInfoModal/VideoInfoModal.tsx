@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { FiInfo, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
 
+import type { UserRole } from '@timesheet/shared';
 import './VideoInfoModal.scss';
 
 // ─── Tipler ───────────────────────────────────────────────────────────────────
@@ -17,7 +18,7 @@ export interface VideoItem {
 export interface InfoVideosConfig {
   modalTitle?: string;
   videos?: VideoItem[];
-  byRole?: Partial<Record<'ADMIN' | 'RESPONSIBLE', VideoItem[]>>;
+  byRole?: Partial<Record<UserRole, VideoItem[]>>;
 }
 
 // ─── VideoInfoModal Bileşeni ──────────────────────────────────────────────────

@@ -15,6 +15,8 @@
 import { PAID_CODES } from '../constants/markers';
 import type { MarkerCode } from '../constants/markers';
 import { TURKISH_MONTHS } from '../constants/dateConstants';
+import type { UserRole } from '../constants/userConstants';
+import { canEditTimesheet, isAdminRole } from './roleRules';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -59,6 +61,8 @@ export const DAY_LOCK_REASON = Object.freeze({
     FUTURE_DAY: 'FUTURE_DAY',
     // Dönem kilitli — erişim kuralı, admin aşabilir
     PERIOD_LOCKED: 'PERIOD_LOCKED',
+    // Rol yalnızca görüntüleme yetkisine sahip (Birim Yöneticisi) — hiçbir gün açılmaz
+    READ_ONLY_ROLE: 'READ_ONLY_ROLE',
 } as const);
 
 export type DayLockReason = typeof DAY_LOCK_REASON[keyof typeof DAY_LOCK_REASON];
@@ -73,7 +77,9 @@ export interface DayEditability {
 /**
  * Bir günün düzenlenip düzenlenemeyeceğini belirler.
  *
- * İki tür kural ayrı tutulur:
+ * Üç tür kural ayrı tutulur:
+ *  - Görüntüleme rolü (Birim Yöneticisi) hiçbir günü düzenleyemez. Gün ya da
+ *    kilitten önce bakılır: bu rol için başka neden göstermek yanıltıcı olur.
  *  - Gelecek gün bir veri geçerlilik kuralıdır: henüz yaşanmamış bir günde
  *    kimse çalışmış olamaz. Admin dahil herkes için kapalıdır.
  *  - Dönem kilidi bir erişim kuralıdır: kilidi açıp kapatabilen admin, dönemi
@@ -83,16 +89,19 @@ export function getDayEditability(params: {
     day: string;
     today: string;
     isPeriodLocked: boolean;
-    isAdmin: boolean;
+    role: UserRole;
 }): DayEditability {
-    const { day, today, isPeriodLocked, isAdmin } = params;
+    const { day, today, isPeriodLocked, role } = params;
 
+    if (!canEditTimesheet(role)) {
+        return { editable: false, reason: DAY_LOCK_REASON.READ_ONLY_ROLE, isAdminOverride: false };
+    }
     // 'YYYY-MM-DD' metinleri sözlük sırasıyla kronolojik sıralanır
     if (day > today) {
         return { editable: false, reason: DAY_LOCK_REASON.FUTURE_DAY, isAdminOverride: false };
     }
     if (isPeriodLocked) {
-        return isAdmin
+        return isAdminRole(role)
             ? { editable: true, reason: DAY_LOCK_REASON.PERIOD_LOCKED, isAdminOverride: true }
             : { editable: false, reason: DAY_LOCK_REASON.PERIOD_LOCKED, isAdminOverride: false };
     }

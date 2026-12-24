@@ -81,6 +81,20 @@ describe('scopeMiddleware', () => {
     }
   })
 
+  it('OFFICIAL (Birim Yöneticisi) da kendi scope\'una kilitlenir — query ile genişletemez', () => {
+    const req = mockReq({
+      user: makeUser({ role: 'OFFICIAL', unitId, locationId: locId }),
+      query: { unitId: '550e8400-e29b-41d4-a716-000000000099', locationId: '550e8400-e29b-41d4-a716-000000000098' },
+    })
+    const res = mockRes()
+    const next = vi.fn()
+
+    scopeMiddleware(req, res, next)
+
+    expect(req.scope).toEqual({ unitId, locationId: locId })
+    expect(next).toHaveBeenCalledOnce()
+  })
+
   it('req.user yok ise AppError (403) fırlatır', () => {
     const req = mockReq({ user: undefined })
     const res = mockRes()

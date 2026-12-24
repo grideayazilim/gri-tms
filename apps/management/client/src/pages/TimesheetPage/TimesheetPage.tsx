@@ -24,6 +24,7 @@ import { getTimesheetFilterConfig } from "./timesheetFilters";
 import {
   PAID_CODES,
   MARKERS,
+  USER_ROLE,
   getDayEditability,
   findWeeklyLimitIncreases,
   formatWeekRangeLabel,
@@ -63,6 +64,8 @@ const toDayMarks = (days: Record<string, MarkerCode>): DayMark[] =>
 const TimesheetPage = () => {
   const { user, isAdmin } = useAuth();
   const isAdminUser = isAdmin;
+  // Oturum henüz yoksa en dar yetki varsayılır; sayfa zaten korumalı rotada
+  const role = user?.role ?? USER_ROLE.OFFICIAL;
   const responsibleLocationId = user?.locationId ? String(user.locationId) : "";
   const responsibleUnitId = user?.unitId ? String(user.unitId) : "";
   const { showModal } = useModal();
@@ -280,7 +283,7 @@ const TimesheetPage = () => {
         day: dateStr,
         today: rules.today,
         isPeriodLocked: row.isLocked,
-        isAdmin: isAdminUser,
+        role,
       });
       if (!editability.editable && editability.reason) {
         toast({ type: "warning", message: DAY_LOCK_MESSAGES[editability.reason] });
@@ -320,7 +323,7 @@ const TimesheetPage = () => {
       );
     },
 
-    [setTimesheets, toast, isAdminUser],
+    [setTimesheets, toast, role],
   );
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -460,8 +463,8 @@ const TimesheetPage = () => {
 
   const today = ruleContext?.today ?? null;
   const columns = useMemo(
-    () => timesheetColumns(periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, isAdminUser),
-    [periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, isAdminUser],
+    () => timesheetColumns(periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, role),
+    [periodDays, handleDayClick, originalSnapshotMap, isPublicHoliday, today, role],
   );
 
   const userName = user?.username || "Kullanıcı";
@@ -501,6 +504,10 @@ const TimesheetPage = () => {
           ],
           RESPONSIBLE: [
             { src: '/video-guides/puantaj_genel_isaretleme.mp4', title: 'Puantaj Genel İşaretleme' },
+            { src: '/video-guides/puantaj_genel_duyurular.mp4', title: 'Duyuruları Görüntüleme' },
+          ],
+          // İşaretleme rehberi bu role uymaz: hücreler kayıt almaz
+          OFFICIAL: [
             { src: '/video-guides/puantaj_genel_duyurular.mp4', title: 'Duyuruları Görüntüleme' },
           ],
         },

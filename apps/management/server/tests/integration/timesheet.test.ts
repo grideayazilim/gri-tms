@@ -18,6 +18,7 @@ import {
   createPeriod,
   createSettings,
   createResponsibleUser,
+  createOfficialUser,
   createTimesheetsBulk,
 } from '../helpers/testDb.js'
 
@@ -368,6 +369,111 @@ describe('Timesheet API', () => {
   })
 
   // ─── Gelecek Gün Kuralı ───────────────────────────────────────────────
+  describe('Birim Yöneticisi (OFFICIAL) — yalnızca görüntüler', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    async function setup() {
+      vi.spyOn(clock, 'todayISO').mockReturnValue('2026-12-21')
+      const location = await createLocation()
+      const unit = await createUnit(location.id)
+      const otherUnit = await createUnit(location.id)
+      const responsible = await createResponsibleUser(location.id, unit.id)
+      const official = await createOfficialUser(location.id, unit.id)
+      const emp = await createEmployee(unit.id)
+      const otherEmp = await createEmployee(otherUnit.id)
+      const period = await createPeriod(2026, 12, { startDate: '2026-12-01', endDate: '2026-12-31' })
+      // Sorumlunun daha önce girdiği kayıt: Birim Yöneticisi bunu görmeli ama değiştirememeli
+      await createTimesheetsBulk(period.id, unit.id, [emp.id], [{ day: '2026-12-15', markerCode: 'X' }])
+      await createTimesheetsBulk(period.id, otherUnit.id, [otherEmp.id], [{ day: '2026-12-15', markerCode: 'X' }])
+      return { location, unit, otherUnit, responsible, official, emp, otherEmp, period }
+    }
+
+    it('kendi biriminin puantajını, girilmiş günlerle birlikte görür; başka birimin çalışanı listelenmez', async () => {
+      const { official, emp, otherEmp } = await setup()
+
+      const res = await request(app)
+        .get('/api/timesheets?month=2026-12')
+        .set('Cookie', official.cookie)
+
+      expect(res.status).toBe(200)
+      const ids = res.body.data.timesheets.map((t: { employee: { id: string } }) => t.employee.id)
+      expect(ids).toEqual([emp.id])
+      expect(ids).not.toContain(otherEmp.id)
+      const row = res.body.data.timesheets[0]
+      expect(row.timesheet.days.map((d: { day: string; markerCode: string }) => [d.day, d.markerCode]))
+        .toEqual([['2026-12-15', 'X']])
+    })
+
+    it('başka birimi sorgu parametresiyle isteyemez → 403', async () => {
+      const { official, otherUnit, location } = await setup()
+
+      const res = await request(app)
+        .get(`/api/timesheets?month=2026-12&unitId=${otherUnit.id}&locationId=${location.id}`)
+        .set('Cookie', official.cookie)
+
+      expect(res.status).toBe(403)
+    })
+
+    it('kayıt gönderemez → 403 ve veritabanındaki günler değişmez (ekleme ve silme)', async () => {
+      const { official, emp, period } = await setup()
+
+      const add = await save(official.cookie, period.id, emp.id, [X('2026-12-16')])
+      expect(add.status).toBe(403)
+      expect(add.body.message).toBe('Hesabınız puantaj görüntüleme yetkisine sahiptir; kayıt girişi yapılamaz.')
+
+      const remove = await save(official.cookie, period.id, emp.id, [{ day: '2026-12-15', markerCode: null }])
+      expect(remove.status).toBe(403)
+
+      expect(await storedPaidDays(emp.id)).toEqual(['2026-12-15'])
+      const logs = await db.select().from(auditLogs).where(eq(auditLogs.actorUsername, official.username))
+      expect(logs).toEqual([])
+    })
+
+    it('geçersiz gövdeyle de 403 alır — yetki, doğrulamadan önce bakılır', async () => {
+      const { official } = await setup()
+
+      const res = await request(app)
+        .post('/api/timesheets')
+        .set('Cookie', official.cookie)
+        .send({})
+
+      expect(res.status).toBe(403)
+    })
+
+    it('kilitli dönemde de 423 değil 403 alır: engel yetkidir, kilit değil', async () => {
+      const { official, emp } = await setup()
+      const locked = await createPeriod(2026, 11, { isLocked: true })
+
+      const res = await save(official.cookie, locked.id, emp.id, [X('2026-11-10')])
+
+      expect(res.status).toBe(403)
+    })
+
+    it('aynı birimin Birim Sorumlusu eskisi gibi kaydeder (mevcut davranış korunur)', async () => {
+      const { responsible, emp, period } = await setup()
+
+      const res = await save(responsible.cookie, period.id, emp.id, [X('2026-12-16')])
+
+      expect(res.status).toBe(200)
+      expect(await storedPaidDays(emp.id)).toEqual(['2026-12-15', '2026-12-16'])
+    })
+
+    it('dönem kilidini değiştiremez → 403 ve dönem açık kalır', async () => {
+      const { official, period } = await setup()
+
+      const res = await request(app)
+        .patch(`/api/timesheets/${period.id}/lock`)
+        .set('Cookie', official.cookie)
+        .send({ isLocked: true })
+
+      expect(res.status).toBe(403)
+      const [stored] = await db.select().from(periods).where(eq(periods.id, period.id))
+      expect(stored?.isLocked).toBe(false)
+    })
+  })
+
   describe('Gelecek gün kuralı', () => {
     afterEach(() => {
       vi.restoreAllMocks()

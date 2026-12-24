@@ -4,7 +4,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { userEditSchema } from '@timesheet/shared';
 import { useLocationsAndUnits } from '../../../hooks/data/useLocationsAndUnits';
 import { toISODateString } from '../../../utils/dateUtils';
-import { USER_ROLE, PASSWORD_RULE_TEXT } from '@timesheet/shared';
+import { USER_ROLE, USER_ROLE_LIST, PASSWORD_RULE_TEXT } from '@timesheet/shared';
+import { getRoleConfig } from '../../../constants/users';
 import type { UserListItem, UserEditType } from '@timesheet/shared';
 import './UserEditModal.scss';
 
@@ -68,6 +69,8 @@ const UserEditModal = ({ user, onClose, onSave }: UserEditModalProps) => {
      da kapatıyoruz ki kullanıcı sessizce çöpe giden bir değer girmesin. */
   const selectedRole = watch('role');
   const isAdminRole = selectedRole === USER_ROLE.ADMIN;
+  // Görüntüleme rolü gibi adından yetkisi anlaşılmayan rollerde kısa açıklama
+  const selectedRoleDescription = selectedRole ? getRoleConfig(selectedRole).description : null;
 
   useEffect(() => {
     if (isAdminRole) setValue('expiryDate', '', { shouldDirty: true });
@@ -97,12 +100,16 @@ const UserEditModal = ({ user, onClose, onSave }: UserEditModalProps) => {
             {...register('role')}
           >
             <option value="" disabled hidden></option>
-            <option value={USER_ROLE.ADMIN}>Admin</option>
-            <option value={USER_ROLE.RESPONSIBLE}>Sorumlu</option>
+            {USER_ROLE_LIST.map((role) => (
+              <option key={role} value={role}>{getRoleConfig(role).label}</option>
+            ))}
           </select>
           <label htmlFor="role" className="floating-group__label">
             Rol
           </label>
+          {selectedRoleDescription && (
+            <span className="input-rule-hint">{selectedRoleDescription}</span>
+          )}
           {errors.role && (
             <span className="input-error-message">{errors.role.message}</span>
           )}

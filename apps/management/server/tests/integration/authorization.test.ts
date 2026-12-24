@@ -13,6 +13,7 @@ import {
   createUnit,
   createEmployee,
   createResponsibleUser,
+  createOfficialUser,
 } from '../helpers/testDb.js'
 
 describe('Authorization Tests', () => {
@@ -165,6 +166,42 @@ describe('Authorization Tests', () => {
       const res = await request(app)
         .get('/api/settings/system')
         .set('Cookie', responsible.cookie)
+
+      expect(res.status).toBe(403)
+    })
+  })
+
+  // ─── Birim Yöneticisi (OFFICIAL) ────────────────────────────────────────
+  describe('Birim Yöneticisi (OFFICIAL)', () => {
+    async function official() {
+      const location = await createLocation()
+      const unit = await createUnit(location.id)
+      return createOfficialUser(location.id, unit.id)
+    }
+
+    it('OFFICIAL → /api/timesheets kendi birimine erişir → 200', async () => {
+      const user = await official()
+
+      const res = await request(app).get('/api/timesheets').set('Cookie', user.cookie)
+
+      expect(res.status).toBe(200)
+    })
+
+    // Sorumluya kapalı olan her uç Birim Yöneticisine de kapalıdır: rol hiçbir yönetim yetkisi taşımaz
+    it.each([
+      ['get', '/api/users'],
+      ['get', '/api/audit-logs'],
+      ['get', '/api/employees'],
+      ['post', '/api/employees'],
+      ['get', '/api/settings/system'],
+      ['get', '/api/settings/pending-users'],
+      ['get', '/api/export/timesheet'],
+      ['post', '/api/import/bulk-employees'],
+      ['post', '/api/announcements'],
+    ] as const)('OFFICIAL → %s %s → 403', async (method, path) => {
+      const user = await official()
+
+      const res = await request(app)[method](path).set('Cookie', user.cookie).send({})
 
       expect(res.status).toBe(403)
     })

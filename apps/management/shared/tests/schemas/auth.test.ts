@@ -112,6 +112,31 @@ describe('signUpSchema', () => {
     expect(result.success).toBe(true)
   })
 
+  it('OFFICIAL (Birim Yöneticisi) rolü için de locationId ve unitId zorunludur', () => {
+    const result = signUpSchema.safeParse({
+      username: 'yonetici',
+      password: 'password123',
+      role: 'OFFICIAL',
+      locationId: null,
+      unitId: null,
+    })
+    expect(result.success).toBe(false)
+    const paths = result.error?.issues.map(i => i.path[0])
+    expect(paths).toContain('locationId')
+    expect(paths).toContain('unitId')
+  })
+
+  it('OFFICIAL rolü ile geçerli UUID verilirse başarılı olur', () => {
+    const result = signUpSchema.safeParse({
+      username: 'yonetici',
+      password: 'password123',
+      role: 'OFFICIAL',
+      locationId: '550e8400-e29b-41d4-a716-446655440000',
+      unitId: '550e8400-e29b-41d4-a716-446655440001',
+    })
+    expect(result.success).toBe(true)
+  })
+
   it('geçersiz UUID formatı reddeder', () => {
     const result = signUpSchema.safeParse({
       ...validAdmin,

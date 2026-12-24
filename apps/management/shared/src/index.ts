@@ -23,6 +23,7 @@ export * from './constants/userConstants';
 
 // İş Kuralları (Rules) — sunucu ve istemcinin birlikte çalıştırdığı saf fonksiyonlar
 export * from './rules/timesheetRules';
+export * from './rules/roleRules';
 
 // Validasyon Şemaları (Zod Schemas)
 export * from './schemas/announcement.schema';

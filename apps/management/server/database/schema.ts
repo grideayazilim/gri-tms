@@ -40,12 +40,12 @@ export const units = appSchema.table('units', {
 export type UnitRow = InferSelectModel<typeof units>;
 export type UnitInsert = InferInsertModel<typeof units>;
 
-// KULLANICILAR (Sistem kullanıcıları: Admin ve Sorumlu)
+// KULLANICILAR (Sistem kullanıcıları: Admin, Birim Sorumlusu, Birim Yöneticisi)
 export const users = appSchema.table('users', {
   id: uuid('id').default(sql`public.uuid_generate_v4()`).primaryKey(),
   username: text('username').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
-  role: text('role', { enum: USER_ROLE_LIST }).notNull(), // ADMIN, RESPONSIBLE
+  role: text('role', { enum: USER_ROLE_LIST }).notNull(), // ADMIN, RESPONSIBLE, OFFICIAL
   status: text('status', { enum: USER_STATUS_LIST }).notNull(), // PENDING, ACTIVE, EXPIRED
   locationId: uuid('location_id').references(() => locations.id, { onDelete: 'cascade' }),
   unitId: uuid('unit_id').references(() => units.id, { onDelete: 'cascade' }),
@@ -60,9 +60,14 @@ export const users = appSchema.table('users', {
 }, (table) => ({
   locationIdIdx: index('idx_users_location_id').on(table.locationId),
   unitIdIdx: index('idx_users_unit_id').on(table.unitId),
-  roleCheck: sql`CHECK (role = ANY (ARRAY['ADMIN'::text, 'RESPONSIBLE'::text]))`,
+  /* DİKKAT: Aşağıdaki üç satır drizzle `check()` değil, düz `sql` ifadesidir;
+     drizzle-kit bunları migration'a dönüştürmez ve veritabanında bu kısıtlar
+     YOKTUR. Rol/durum ve birim zorunluluğu zod şemaları (userEditSchema,
+     signUpSchema) ve rules/roleRules ile sağlanır. Satırlar niyeti belgeler;
+     gerçek kısıta çevrilmeleri ayrı, onaylı bir migration işidir. */
+  roleCheck: sql`CHECK (role = ANY (ARRAY['ADMIN'::text, 'RESPONSIBLE'::text, 'OFFICIAL'::text]))`,
   statusCheck: sql`CHECK (status = ANY (ARRAY['PENDING'::text, 'ACTIVE'::text, 'EXPIRED'::text]))`,
-  responsibleCheck: sql`CHECK ((role <> 'RESPONSIBLE'::text) OR ((unit_id IS NOT NULL) AND (location_id IS NOT NULL)))`,
+  responsibleCheck: sql`CHECK ((role <> ALL (ARRAY['RESPONSIBLE'::text, 'OFFICIAL'::text])) OR ((unit_id IS NOT NULL) AND (location_id IS NOT NULL)))`,
 }));
 
 export type UserRow = InferSelectModel<typeof users>;
